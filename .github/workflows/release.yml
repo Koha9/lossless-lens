@@ -24,6 +24,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v8
         with:
           name: LosslessLens-windows-x64
@@ -33,4 +34,4 @@ jobs:
         with:
           files: dist/LosslessLens-windows-x64.zip
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: docs/releases/v0.3.0.md
