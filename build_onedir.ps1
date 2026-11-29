@@ -96,6 +96,17 @@ try {
         throw 'Packaged executable failed its startup check; see the traceback above.'
     }
 
+    # The reported version must match the single source of truth.
+    $versionLine = Select-String -Path (Join-Path $project 'lossless_lens_version.py') -Pattern '^__version__\s*=\s*"([^"]+)"'
+    if (-not $versionLine) {
+        throw 'Cannot read __version__ from lossless_lens_version.py.'
+    }
+    $expectedVersion = $versionLine.Matches[0].Groups[1].Value
+    $versionOutput = (& (Join-Path $stagedPackage 'LosslessLens.exe') --version) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or -not $versionOutput.Contains($expectedVersion)) {
+        throw "Packaged executable --version check failed (expected $expectedVersion, got: $versionOutput)."
+    }
+
     # Keep the final directory itself: a terminal may have it as its cwd.
     # Only replace its contents after the staged executable passes startup.
     $distRoot = [IO.Path]::GetFullPath((Join-Path $project 'dist')) + [IO.Path]::DirectorySeparatorChar
@@ -112,6 +123,7 @@ try {
     }
     Get-ChildItem -LiteralPath $stagedPackage -Force | Copy-Item -Destination $outputDir -Recurse -Force
     Copy-Item -Path (Join-Path $project 'packaging\*') -Destination $outputDir -Force
+    Copy-Item -LiteralPath (Join-Path $project 'LICENSE') -Destination $outputDir -Force
     if ($Zip) {
         $zipPath = Join-Path $project 'dist\LosslessLens-windows-x64.zip'
         if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }

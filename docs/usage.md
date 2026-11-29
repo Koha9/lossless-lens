@@ -94,6 +94,10 @@ Set-Location .\dist\LosslessLens
 .\LosslessLens.exe --folder "D:\Music" --port 19000
 ```
 
+## 版本
+
+`python web_app.py --version` 或 `LosslessLens.exe --version` 输出 `LosslessLens 0.3.0`；页面页脚显示 `v0.3.0`。变更记录见 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)（MIT）。
+
 ## 开发与测试
 
 沿用首页的 Conda 环境，JavaScript 测试另需 Node.js：
@@ -117,7 +121,7 @@ node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_
 
 ### 用临时曲库复现（Windows）
 
-以下仅生成新的临时测试文件，不指向真实曲库。在项目根目录 PowerShell 执行（需现有项目环境）：
+以下仅生成新的临时测试文件，不指向真实曲库。在项目根目录 PowerShell 执行（需已按首页创建项目环境；Conda 位置不同时替换解释器路径）：
 
 ```powershell
 $trialRoot = Join-Path $env:TEMP ("ll-ui-trial-" + [guid]::NewGuid().ToString('N'))
@@ -135,8 +139,8 @@ for name in ['albumA/one.flac', 'albumA/two.flac', 'albumA/sub/three.flac', 'alb
 for name in ['albumA/cover.jpg', 'albumA/.hidden', 'albumA/sub/notes.txt']:
     (root/name).write_bytes(b'fixture companion')
 (root/'bad.wav').write_bytes(b'broken audio')
-'@ | & 'C:/Users/UCUNI/anaconda3/envs/flac-forensics/python.exe' - $trialRoot
-& 'C:/Users/UCUNI/anaconda3/envs/flac-forensics/python.exe' web_app.py --folder $trialRoot --port 0 --no-browser
+'@ | & "$env:USERPROFILE\anaconda3\envs\flac-forensics\python.exe" - $trialRoot
+& "$env:USERPROFILE\anaconda3\envs\flac-forensics\python.exe" web_app.py --folder $trialRoot --port 0 --no-browser
 ```
 
 1. 打开终端输出的 127.0.0.1 URL。搜索 `one` 后反选，应勾选全库 6 项；再反选回到零。勾选目录、部分后代、反选两次，核对全选和目录部分勾选。切换中英文；空文件夹及分析中核对禁用状态。
@@ -144,8 +148,6 @@ for name in ['albumA/cover.jpg', 'albumA/.hidden', 'albumA/sub/notes.txt']:
 3. 对比 albumA 两首直接子曲目以建立图表缓存；仅保留 one 的选择，保持默认阈值 35。打开整理，确认目录模式默认关闭。启用目录模式，目标使用试验根目录之外的新空路径，预览应为 albumA 一个单元、3 个影响音频、6 文件、2 目录。copy 后源和列表仍在，递归逐文件比较字节。
 4. 改用另一个新目标，move albumA；其未勾选音频也应从列表/图表消失。选 root.flac 启用目录模式应报扫描根错误；可另造一轮试验验证预览后新增文件或创建同名目标会阻止执行。阈值不影响此整理流程。
 5. 在 1440×900、390×844 检查弹窗滚动、长路径换行、错误可见性；用 Tab/Space 操作、Escape 退出弹窗。正常退出服务后只清理自己生成的试验目录和目标。
-
-开发联验另以临时服务注入 `copystat` 失败、指定源文件 `unlink` 失败和复制阶段暂停后终止进程，分别验证保源、部分移动清理、请求失败及恢复清单。这些是故障注入，不代表自然磁盘故障实测；不在产品中提供注入开关。Windows 本地真实文件系统与 Edge CDP 已验证；POSIX/UNC 实跑、二进制发布包为 unverified。截图和交互证据见管理目录 `evidence/folder-transfer-02/`，任务计划 `aad7657b-d430-4658-af4a-e241a721c221` 的 `task-doc: report`。
 
 ### 全库勾选与 API 兼容
 
