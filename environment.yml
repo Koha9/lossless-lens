@@ -1,6 +1,7 @@
 name: flac-forensics
 channels:
-  - defaults
+  - conda-forge
+  - nodefaults
 dependencies:
   - python=3.12
   - pip
