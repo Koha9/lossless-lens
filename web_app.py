@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from lossless_lens_version import __version__
 from web_analysis import build_plot_data
 from audio_formats import SUPPORTED, find_ffmpeg
 from session_cache import SessionCache
@@ -108,7 +109,8 @@ def create_app(default_folder: Path = BASE_DIR) -> FastAPI:
                 "analysis_workers": app.state.analysis_workers,
                 "default_analysis_workers": DEFAULT_ANALYSIS_WORKERS,
                 "max_analysis_workers": MAX_ANALYSIS_WORKERS,
-                "supported_extensions": sorted(SUPPORTED), "ffmpeg_available": bool(find_ffmpeg())}
+                "supported_extensions": sorted(SUPPORTED), "ffmpeg_available": bool(find_ffmpeg()),
+                "version": __version__}
 
     @app.put("/api/settings")
     def settings(body: SettingsRequest):
@@ -341,6 +343,7 @@ if __name__ == "__main__":
     parser.add_argument("--folder", type=Path, default=Path.cwd(), help="默认音频文件夹，递归扫描")
     parser.add_argument("--port", type=int, default=0, help="监听端口；0 表示由系统自动分配可用端口（默认）")
     parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
+    parser.add_argument("--version", action="version", version=f"LosslessLens {__version__}", help="显示版本号并退出")
     args = parser.parse_args()
     # Bind ourselves so the real port is known before printing / opening the browser.
     # Port 0 lets the OS pick a free port, avoiding Windows reserved ranges (WinError 10013).
