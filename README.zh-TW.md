@@ -64,7 +64,7 @@ conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\M
 1. 在 **Settings** 中調整分析行程數與可疑曲目勾選門檻，儲存後生效。
 2. 勾選曲目（**Select entire library**、**Clear selection**、**Invert entire library** 作用於全庫，含搜尋隱藏項），點擊 **Analyze selected**；展開 **Analysis progress details** 可查看所有進行中的曲目，以及已處理 / 成功 / 失敗 / 未啟動數量。
 3. **Select suspicious** 以分數不低於門檻的已分析曲目取代目前勾選（含搜尋隱藏項）。門檻只影響此按鈕，不限制移動／複製範圍。
-4. 開啟 **Move / copy**。它處理**所有已勾選曲目**，不需先分析，也不要求達到門檻。勾選 **Whole parent folder (recursive)** 會整理每首曲目的完整父目錄（含封面、其他檔案與子目錄；掃描根目錄會被拒絕）；點擊 **Preview actual scope** 核對來源→目標路徑與數量後 **Confirm and execute**。既有目標不會合併或覆寫；移動會在完整複製成功後刪除來源檔案，請先檢視評分依據。
+4. 開啟 **Move / copy**。它處理**所有已勾選曲目**，不需先分析，也不要求達到門檻。勾選 **Whole parent folder (all recursive contents)** 會整理每首曲目的完整父目錄（含封面、其他檔案與子目錄；掃描根目錄會被拒絕）；點擊 **Preview actual scope** 核對來源→目標路徑與數量後 **Confirm and execute**。既有目標不會合併或覆寫；移動會在完整複製成功後刪除來源檔案，請先檢視評分依據。
 
 分析本身不會改寫音訊。圖表依每首曲目的峰值正規化，適合比較頻率分布，**無法比較絕對響度**。檔案整理規則、快取位置及評分說明請參閱[使用指南（簡體中文）](docs/usage.md)。
 

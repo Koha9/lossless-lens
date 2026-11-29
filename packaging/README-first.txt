@@ -20,5 +20,5 @@ Notes / 说明
 - Audio never leaves your computer. 音频不会上传。
 - Version: run  LosslessLens.exe --version  in a terminal (prints "LosslessLens 0.3.0"); the page footer shows v0.3.0.
   版本：在终端运行 LosslessLens.exe --version（输出 LosslessLens 0.3.0），页面页脚显示 v0.3.0。
-- License: MIT, see the LICENSE file in the project repository (https://github.com/Koha9/lossless-lens).
-  许可证：MIT，详见项目仓库中的 LICENSE 文件。
+- License: MIT, see the LICENSE file in this ZIP, next to LosslessLens.exe.
+  许可证：MIT，详见压缩包内与 LosslessLens.exe 同目录的 LICENSE 文件。
