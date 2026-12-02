@@ -20,7 +20,9 @@ state.stopRequested = false;
 state.analyzing = false;
 state.libraryView = "tree";
 state.expandedFolders = new Set();
+state.selectionAnchor = null;
 let folderBadges = [];
+let pendingShiftClick = false;
 try { if (localStorage.getItem("flac-library-view") === "list") state.libraryView = "list"; } catch { /* Storage can be disabled. */ }
 const plotConfig = {responsive: true, displaylogo: false, scrollZoom: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "toImage"], doubleClick: "reset"};
 let renderPending = false;
@@ -345,10 +347,19 @@ function trackRow(track, compact = false) {
   checkbox.checked = state.selected.has(track.id);
   checkbox.disabled = state.busy;
   checkbox.setAttribute("aria-label", track.relative_path);
+  // `change` carries no modifier keys, so remember Shift from the pointer press that causes it.
+  label.addEventListener("mousedown", (event) => {
+    pendingShiftClick = event.shiftKey;
+    if (event.shiftKey) event.preventDefault(); // No text selection on Shift+click.
+  });
+  checkbox.addEventListener("keydown", () => { pendingShiftClick = false; });
   checkbox.addEventListener("change", () => {
-    if (checkbox.checked) state.selected.add(track.id);
-    else state.selected.delete(track.id);
-    updateSelection();
+    const shift = pendingShiftClick;
+    pendingShiftClick = false;
+    state.selectionAnchor = applyTrackClick(shift ? visibleLibraryRows() : [], state.selected,
+      state.selectionAnchor, track.id, checkbox.checked, shift);
+    if (shift) renderLibrary();
+    else updateSelection();
   });
   const copy = element("span", "track-copy");
   const name = element("span", "track-name", compact ? track.name : shortName(track.name, 100));
@@ -370,6 +381,12 @@ function trackRow(track, compact = false) {
   details.addEventListener("click", () => showReport(track));
   row.append(label, details);
   return row;
+}
+function visibleLibraryRows() {
+  return [...$("track-list").querySelectorAll(".track-row, .folder-summary")]
+    // checkVisibility() also excludes rows inside closed <details> (content-visibility: hidden).
+    .filter((row) => row.checkVisibility ? row.checkVisibility() : row.getClientRects().length > 0)
+    .map((row) => row.classList.contains("track-row") ? {kind: "track", id: row.dataset.trackId} : {kind: "folder", id: row.title});
 }
 function makeTree(tracks) {
   const root = {folders: new Map(), tracks: [], ids: [], key: ""};
