@@ -25,7 +25,7 @@ class VersionTests(unittest.TestCase):
             if path.suffix not in {".py", ".js", ".html"} or rel.parts[0] in {"tests", ".git", "node_modules"}:
                 continue
             if any(part.startswith(".") for part in rel.parts) or path.name.startswith("test_"):
-                continue  # scripts/test_pre_push.py (baseline) uses v0.3.0 as a tag fixture
+                continue  # test files may hold version-like fixture values
             if re.search(r"0\.3\.0", path.read_text(encoding="utf-8", errors="ignore")):
                 hits.append(rel.as_posix())
         self.assertEqual(hits, ["lossless_lens_version.py"])

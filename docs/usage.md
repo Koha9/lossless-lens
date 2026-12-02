@@ -65,12 +65,15 @@ Web 筛查综合高频截止、位深补零和高采样率低带宽特征，输�
 
 CLI 的文件夹扫描以 FLAC 为目标；Web 的多格式扩展不改变命令行入口。
 
-```sh
+本文用 `<env>` 表示项目 Conda 环境目录：用 `conda env create -f environment.yml` 创建（可加 `-n <名称>` 自定名称，如 `-n lossless-lens`），`conda env list` 可查看路径。命令直接调用 `<env>\python.exe`，无需激活环境；本仓库开发机为 `K:\DevEnv\conda\envs\lossless-lens\python.exe`（见 [AGENTS.md](../AGENTS.md)）。
+
+```powershell
+$PY = '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
 # 批量分析；不指定 --csv 时写入音频文件夹中的 flac_analysis.csv
-conda run -n flac-forensics python flac_forensics.py "D:\Music\album" --csv report.csv
+& $PY flac_forensics.py "D:\Music\album" --csv report.csv
 
 # 单文件 FLAC / WAV，按需输出 JSON 与图表
-conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
+& $PY flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
 ```
 
 批量失败文件也写入 CSV，包含 `status=error` 和原因；程序继续处理其余文件，最后返回非零退出码。
@@ -82,10 +85,10 @@ conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.
 先按首页安装 Web 依赖，停止正在运行的 LosslessLens 服务，再从项目根目录执行：
 
 ```powershell
-.\build_onedir.ps1 -Python "$env:USERPROFILE\anaconda3\envs\flac-forensics\python.exe"
+.\build_onedir.ps1 -Python '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
 ```
 
-Conda 安装位置不同，或使用其他 Python 环境时，替换 `-Python` 路径。脚本检查依赖和 exe 启动，使用所选环境的原生 DLL；打包工具、缓存及暂存产物位于 `build` 下。
+`-Python` 填项目环境解释器的绝对路径（`<env>` 见[命令行](#命令行)）。脚本检查依赖和 exe 启动，使用所选环境的原生 DLL；打包工具、缓存及暂存产物位于 `build` 下。
 
 最终输出为 `dist\LosslessLens`，分发时复制**整个目录**，不能只复制 exe。目标机器无需 Python 或 Conda；FFmpeg / ffprobe 不随包提供。该目录包提供 Web 入口，不包含 CLI 绘图功能。
 
@@ -100,11 +103,12 @@ Set-Location .\dist\LosslessLens
 
 ## 开发与测试
 
-沿用首页的 Conda 环境，JavaScript 测试另需 Node.js：
+使用项目 Conda 环境（`<env>` 见[命令行](#命令行)），JavaScript 测试另需 Node.js；完整检查命令见 [AGENTS.md](../AGENTS.md)：
 
-```sh
-conda run -n flac-forensics python -m pip install -r requirements-dev.txt
-conda run -n flac-forensics python -m unittest discover -s tests -v
+```powershell
+$PY = '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
+& $PY -m pip install -r requirements-dev.txt
+& $PY -m unittest discover -s tests -v
 node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_i18n.js
 ```
 
@@ -121,9 +125,10 @@ node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_
 
 ### 用临时曲库复现（Windows）
 
-以下仅生成新的临时测试文件，不指向真实曲库。在项目根目录 PowerShell 执行（需已按首页创建项目环境；Conda 位置不同时替换解释器路径）：
+以下仅生成新的临时测试文件，不指向真实曲库。在项目根目录 PowerShell 执行（需已创建项目环境；`$PY` 换成你的 `<env>\python.exe`，见[命令行](#命令行)）：
 
 ```powershell
+$PY = 'K:\DevEnv\conda\envs\lossless-lens\python.exe'
 $trialRoot = Join-Path $env:TEMP ("ll-ui-trial-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $trialRoot | Out-Null
 @'
@@ -139,8 +144,8 @@ for name in ['albumA/one.flac', 'albumA/two.flac', 'albumA/sub/three.flac', 'alb
 for name in ['albumA/cover.jpg', 'albumA/.hidden', 'albumA/sub/notes.txt']:
     (root/name).write_bytes(b'fixture companion')
 (root/'bad.wav').write_bytes(b'broken audio')
-'@ | & "$env:USERPROFILE\anaconda3\envs\flac-forensics\python.exe" - $trialRoot
-& "$env:USERPROFILE\anaconda3\envs\flac-forensics\python.exe" web_app.py --folder $trialRoot --port 0 --no-browser
+'@ | & $PY - $trialRoot
+& $PY web_app.py --folder $trialRoot --port 0 --no-browser
 ```
 
 1. 打开终端输出的 127.0.0.1 URL。搜索 `one` 后反选，应勾选全库 6 项；再反选回到零。勾选目录、部分后代、反选两次，核对全选和目录部分勾选。切换中英文；空文件夹及分析中核对禁用状态。

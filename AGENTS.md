@@ -53,6 +53,7 @@ bot 派活时写明：目标（指向规格）；验收条目（每条附可执�
 - `scripts/test_pre_push.py`（完整检查的一部分）需要 PATH 里有 `sh`：在 PowerShell 中先把 `C:\Program Files\Git\usr\bin` 加到本进程 PATH 前面。
 - FFmpeg 装在 `K:\Tools\ffmpeg\ffmpeg-9.1-full_build\bin`，已加入系统 PATH，但已在运行的进程（重启 Orca 前）看不到；本地检查前同样加到本进程 PATH 前面，否则编解码测试会被跳过。
 - 不提交 `.conda-env` 等本地环境文件。
+- 截图（Windows）：`& $PY scripts/screenshot.py --out <目录> --label before|after`。脚本用合成音频临时曲库启动应用（127.0.0.1、`--port 0`），输出 1440×900 中英两张图，结束后停服务、删临时目录。浏览器自动找本机 Chrome，其次 Edge；也可用 `--chrome <exe>` 或 `CHROME_BIN` 指定。截图放 worktree 外（如 `$env:TEMP`），不提交。
 
 ## 检查
 在仓库根目录运行（PowerShell）：
