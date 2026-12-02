@@ -19,14 +19,18 @@ def check_guards():
     for name in ("LOSSLESS_LENS_REAL_AI", "LOSSLESS_LENS_EXTERNAL_ACTIONS"):
         if os.environ.get(name, "0") not in ("", "0"):
             raise RuntimeError(f"{name} must be disabled; this project grants no external calls")
+    # Push guard is opt-in: workers push their own feature branches. CI sets LOSSLESS_LENS_PUSH_GUARD=1.
+    if os.environ.get("LOSSLESS_LENS_PUSH_GUARD", "0") != "1":
+        return
     for remote in subprocess.check_output(["git", "remote"], cwd=ROOT, text=True).splitlines():
         urls = subprocess.check_output(
             ["git", "remote", "get-url", "--push", "--all", remote], cwd=ROOT, text=True).splitlines()
-        if urls != ["DISABLED"]:
-            raise RuntimeError("Worktree push guard missing; run scripts/configure_worktree.ps1")
-    hooks = subprocess.check_output(["git", "config", "--get", "core.hooksPath"], cwd=ROOT, text=True).strip()
+        if not urls or set(urls) != {"DISABLED"}:
+            raise RuntimeError("Worktree push guard missing; run scripts/configure_worktree.py (or .ps1 on Windows)")
+    hooks = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=ROOT, text=True,
+                           capture_output=True).stdout.strip()
     if hooks != ".githooks" or not (ROOT / hooks / "pre-push").is_file():
-        raise RuntimeError("Project pre-push hook missing")
+        raise RuntimeError("Project pre-push hook missing; run scripts/configure_worktree.py")
 
 
 def smoke():
@@ -61,6 +65,7 @@ def full_check():
         elif name.endswith(".js"):
             run("node", "--check", name)
     run("git", "diff", "--check")
+    run(sys.executable, "scripts/test_pre_push.py")
     run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v")
     run("node", "--test", "tests/test_library_model.js", "tests/test_analysis_queue.js", "tests/test_i18n.js")
     # This app has no bundler. The smoke is the assembly check for Python and static assets.

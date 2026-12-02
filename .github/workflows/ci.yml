@@ -28,6 +28,8 @@ jobs:
     env:
       LOSSLESS_LENS_REAL_AI: '0'
       LOSSLESS_LENS_EXTERNAL_ACTIONS: '0'
+      # Opt in to the push-guard check (pushurl DISABLED + .githooks) in this disposable checkout.
+      LOSSLESS_LENS_PUSH_GUARD: '1'
     steps:
       - uses: actions/checkout@v7
         with:

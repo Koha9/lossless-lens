@@ -826,6 +826,7 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
   try {
     if (!window.Plotly) throw new Error("图表库未能加载。请确认已安装 requirements-web.txt，然后刷新页面。");
     const config = await api("/api/config");
+    if (config.version) { const versionLabel = $("app-version"); versionLabel.textContent = `v${config.version}`; versionLabel.hidden = false; }
     state.analysisWorkers = config.analysis_workers;
     try {
       const saved = localStorage.getItem("flac-suspicious-threshold");

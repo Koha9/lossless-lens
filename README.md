@@ -12,7 +12,9 @@ A local audio screening and spectrum comparison tool. Scan a music library for s
 
 - **Batch screening:** scan folders recursively, select tracks or albums, analyze with multiple processes and inspect per-track evidence.
 - **Spectrum comparison:** compare up to 4 tracks in 2D or 8 in 3D, align axes and color scales, and export PNG images.
-- **Library organization:** select tracks by an adjustable score threshold, then copy or move them while optionally preserving folders. Existing files are never overwritten.
+- **Whole-library selection:** select all, clear or invert across the entire library, including tracks hidden by search; the selected/total count covers the whole library.
+- **Analysis progress details:** expandable details list every track being processed, with processed, succeeded, failed and not-started counts.
+- **Library organization:** copy or move every checked track (or, optionally, its whole parent folder recursively) with a preview of the real scope first. The score threshold only affects **Select suspicious**, not what can be organized. Existing files are never overwritten.
 - **Multiple formats:** FLAC, WAV, AIFF, MP3, M4A, AAC, OGG, Opus and more. Some formats require FFmpeg.
 - **Local processing:** the server listens only on `127.0.0.1`, charts use bundled resources, audio stays off the cloud, and session caching avoids repeat analysis.
 
@@ -59,9 +61,10 @@ Open the address printed in the console (e.g. `http://127.0.0.1:<port>`; the por
 
 ## Workflow
 
-1. Open **Settings** to set the analysis process count and selection threshold, then save.
-2. After analysis, **Select suspicious** replaces the selection with matching tracks, including those hidden by search.
-3. Open **Move / copy**, review destination paths and execute. Moving removes the source only after a complete copy succeeds; review the evidence first.
+1. Open **Settings** to set the analysis process count and the suspicious threshold, then save.
+2. Select tracks (use **Select entire library**, **Clear selection** or **Invert entire library** for the whole library, including search-hidden tracks) and click **Analyze selected**. Expand **Analysis progress details** to see every active track and the processed / succeeded / failed / not-started counts.
+3. **Select suspicious** replaces the selection with analyzed tracks scoring at or above the threshold, including those hidden by search. The threshold only affects this button; it does not limit what you can move or copy.
+4. Open **Move / copy**. It handles **all checked tracks** and needs neither analysis nor a score threshold. Tick **Whole parent folder (all recursive contents)** to take each track's entire parent folder (including covers, other files and subfolders; the scan root is refused), click **Preview actual scope**, check the source → target paths and counts, then **Confirm and execute**. Existing targets are never merged or overwritten, and a move deletes the source only after a complete copy succeeds; review the evidence first.
 
 Analysis does not rewrite audio. Charts normalize each track to its own peak and **cannot compare absolute loudness**. Transfer rules, cache behavior and scoring are covered in the [usage guide (Chinese)](docs/usage.md).
 
@@ -81,3 +84,8 @@ conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.
 ## Project note
 
 Much of this project was developed with AI assistance and has not undergone a comprehensive review. Use it for personal screening and comparison, rather than as the sole evidence of a recording's authenticity.
+
+## Version and license
+
+- Check the version with `python web_app.py --version` or `LosslessLens.exe --version` (prints `LosslessLens 0.3.0`); the app footer also shows `v0.3.0`. See the [changelog](CHANGELOG.md).
+- Released under the [MIT License](LICENSE).
