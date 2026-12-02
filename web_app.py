@@ -6,6 +6,7 @@ from collections import OrderedDict
 from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import asynccontextmanager
 import hashlib
+import ipaddress
 import multiprocessing
 import os
 import socket
@@ -61,7 +62,88 @@ def analysis_pool(workers):
                                mp_context=multiprocessing.get_context("spawn"))
 
 
-def create_app(default_folder: Path = BASE_DIR) -> FastAPI:
+DEFAULT_HOST = "127.0.0.1"
+LOCAL_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]", "testserver")
+LAN_WARNING = ("警告：局域网内任何人都能浏览文件夹，也能移动或复制文件。 / "
+               "WARNING: anyone on your local network can browse folders and move or copy files.")
+
+
+def _ip(host: str):
+    try:
+        return ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+
+
+def is_loopback_host(host: str) -> bool:
+    ip = _ip(host)
+    return host.casefold() == "localhost" if ip is None else ip.is_loopback
+
+
+def is_wildcard_host(host: str) -> bool:
+    ip = _ip(host)
+    return ip is not None and ip.is_unspecified
+
+
+def local_hostnames() -> list[str]:
+    names = []
+    for name in (socket.gethostname(), socket.getfqdn()):
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def local_ipv4_addresses() -> list[str]:
+    """IPv4 addresses of this machine's interfaces (loopback excluded)."""
+    found = []
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        infos = []
+    for info in infos:
+        address = info[4][0]
+        if address not in found and not ipaddress.ip_address(address).is_loopback:
+            found.append(address)
+    return found
+
+
+def _url_host(host: str) -> str:
+    ip = _ip(host)
+    return f"[{ip}]" if ip is not None and ip.version == 6 else host
+
+
+def allowed_hosts_for(host: str = DEFAULT_HOST) -> list[str]:
+    """Host headers accepted by TrustedHostMiddleware for the given bind address."""
+    allowed = list(LOCAL_ALLOWED_HOSTS)
+    if is_loopback_host(host):
+        return allowed
+    extra = local_hostnames() + local_ipv4_addresses() if is_wildcard_host(host) else [_url_host(host)]
+    for name in extra:
+        if name not in allowed:
+            allowed.append(name)
+    return allowed
+
+
+def lan_urls(host: str, port: int) -> list[str]:
+    """URLs other computers on the LAN can open; empty for a loopback bind."""
+    if is_loopback_host(host):
+        return []
+    addresses = local_ipv4_addresses() if is_wildcard_host(host) else [_url_host(host)]
+    return [f"http://{address}:{port}" for address in addresses]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="FLAC 本地频谱对比 Web UI")
+    parser.add_argument("--folder", type=Path, default=Path.cwd(), help="默认音频文件夹，递归扫描")
+    parser.add_argument("--host", default=DEFAULT_HOST,
+                        help="监听地址；默认 127.0.0.1 仅本机可访问。0.0.0.0 或本机局域网 IP 允许局域网访问（无口令）")
+    parser.add_argument("--port", type=int, default=0, help="监听端口；0 表示由系统自动分配可用端口（默认）")
+    parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
+    parser.add_argument("--version", action="version", version=f"LosslessLens {__version__}", help="显示版本号并退出")
+    return parser
+
+
+def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> FastAPI:
     work_dir = Path.cwd().resolve()
 
     @asynccontextmanager
@@ -83,7 +165,7 @@ def create_app(default_folder: Path = BASE_DIR) -> FastAPI:
     app = FastAPI(title="FLAC / spectral workspace", docs_url=None, redoc_url=None,
                   lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts_for(host))
     registry: dict[str, Path] = {}
     cache: OrderedDict = OrderedDict()
     summaries: dict = {}
@@ -339,25 +421,33 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="FLAC 本地频谱对比 Web UI")
-    parser.add_argument("--folder", type=Path, default=Path.cwd(), help="默认音频文件夹，递归扫描")
-    parser.add_argument("--port", type=int, default=0, help="监听端口；0 表示由系统自动分配可用端口（默认）")
-    parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
-    parser.add_argument("--version", action="version", version=f"LosslessLens {__version__}", help="显示版本号并退出")
-    args = parser.parse_args()
+    args = build_parser().parse_args()
+    host = args.host
     # Bind ourselves so the real port is known before printing / opening the browser.
     # Port 0 lets the OS pick a free port, avoiding Windows reserved ranges (WinError 10013).
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ip = _ip(host)
+    family = socket.AF_INET6 if ip is not None and ip.version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    if family == socket.AF_INET6 and is_wildcard_host(host):
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)  # "::" also serves 127.0.0.1
     try:
-        sock.bind(("127.0.0.1", args.port))
+        sock.bind((host.strip("[]"), args.port))
     except OSError as exc:
         sock.close()
-        raise SystemExit(f"无法绑定 127.0.0.1:{args.port}（{exc}）。请改用 --port 0 让系统自动分配端口。")
+        raise SystemExit(f"无法绑定 {host}:{args.port}（{exc}）。请改用 --port 0 让系统自动分配端口。")
     port = sock.getsockname()[1]
-    url = f"http://127.0.0.1:{port}"
+    # A wildcard bind also listens on loopback, so the local browser keeps using 127.0.0.1.
+    local_host = "127.0.0.1" if is_loopback_host(host) or is_wildcard_host(host) else _url_host(host)
+    url = f"http://{local_host}:{port}"
     print(f"LosslessLens: {url}  (close this window or press Ctrl+C to quit)", flush=True)
+    urls = lan_urls(host, port)
+    if not is_loopback_host(host):
+        print("局域网访问地址 / LAN URLs:", flush=True)
+        for lan_url in urls:
+            print(f"  {lan_url}", flush=True)
+        print(LAN_WARNING, flush=True)
     if not args.no_browser:
         import webbrowser
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
-    config = uvicorn.Config(create_app(args.folder), host="127.0.0.1", port=port)
+    config = uvicorn.Config(create_app(args.folder, host), host=host.strip("[]"), port=port)
     uvicorn.Server(config).run(sockets=[sock])
