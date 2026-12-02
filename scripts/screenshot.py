@@ -33,7 +33,7 @@ def windows_browser_candidates(env=None):
     roots = [env.get(name) for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
     roots = [root for root in roots if root]
     apps = (("Google", "Chrome", "chrome.exe"), ("Microsoft", "Edge", "msedge.exe"))
-    return [str(Path(root, vendor, product, "Application", exe)) for vendor, product, exe in apps for root in roots]
+    return [os.path.join(root, vendor, product, "Application", exe) for vendor, product, exe in apps for root in roots]
 
 
 def find_chrome(explicit=None):

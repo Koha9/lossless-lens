@@ -36,8 +36,10 @@ class FindBrowserTests(unittest.TestCase):
             edge.write_bytes(b"")
             env = {k: v for k, v in os.environ.items() if k != "CHROME_BIN"}
             env.update({"PROGRAMFILES": temp, "PROGRAMFILES(X86)": "", "LOCALAPPDATA": ""})
+            # os.name is patched, so build no Path objects inside (pathlib would pick WindowsPath).
             with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(screenshot.os, "name", "nt"):
-                self.assertEqual(Path(screenshot.find_chrome()), edge)
+                found = screenshot.find_chrome()
+            self.assertEqual(Path(found), edge)
 
     def test_windows_missing_browser_exits(self):
         env = {"PROGRAMFILES": "", "PROGRAMFILES(X86)": "", "LOCALAPPDATA": ""}
