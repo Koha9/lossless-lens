@@ -925,9 +925,14 @@ function sectionFrame() {
   if (!pointer) { setSectionHover(null); showSection(null); return; }
   const found = spectrumProjector();
   if (!found) {
-    // Fallback: plotly_hover sets the curve; moving well away from that point clears it.
+    // Fallback: apply the curve and x recorded by plotly_hover here, outside Plotly's event
+    // (a restyle inside it breaks Plotly's redraw). Moving well away from that point clears it.
     const pick = sectionState.fallbackPick;
-    if (pick && Math.hypot(pointer.x - pick.x, pointer.y - pick.y) > 2 * SECTION_HIT_PX) {
+    if (pick?.pending) {
+      pick.pending = false;
+      setSectionHover(pick.id);
+      if (Number.isFinite(pick.f)) showSection(pick.f);
+    } else if (pick && Math.hypot(pointer.x - pick.x, pointer.y - pick.y) > 2 * SECTION_HIT_PX) {
       sectionState.fallbackPick = null;
       setSectionHover(null);
     }
@@ -1008,9 +1013,11 @@ function bindSpectrumSection() {
     if (!point || point.curveNumber >= sectionState.base) return;
     const id = sectionState.ids[point.curveNumber] ?? null;
     const pointer = sectionState.pointer;
-    sectionState.fallbackPick = id && pointer ? {id, x: pointer.x, y: pointer.y} : null;
-    setSectionHover(id);
-    if (Number.isFinite(point.x)) showSection(point.x);
+    // Only record here; sectionFrame applies it in the next animation frame (no restyle inside
+    // Plotly's own hover event).
+    if (!id || !pointer) return;
+    sectionState.fallbackPick = {id, f: point.x, x: pointer.x, y: pointer.y, pending: true};
+    scheduleSectionFrame();
   });
   // No plotly_unhover handling: the section drawn under the pointer takes over Plotly's pick, so
   // unhover would fire right after every update. sectionFrame clears the fallback hover instead.
