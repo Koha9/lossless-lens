@@ -49,8 +49,8 @@ Python 3.12 is recommended. Run these commands in a terminal with Conda availabl
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
 conda env create -f environment.yml
-conda run -n flac-forensics python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\Music"
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
 ```
 
 Open the address printed in the console (e.g. `http://127.0.0.1:<port>`; the port is chosen automatically), select tracks and click **Analyze selected** or **Compare**. The initial scan lists files without analyzing them.
@@ -72,10 +72,10 @@ Analysis does not rewrite audio. Charts normalize each track to its own peak and
 
 ```sh
 # Recursively analyze FLAC files and export CSV
-conda run -n flac-forensics python flac_forensics.py "D:\Music\album" --csv report.csv
+conda run -n lossless-lens python flac_forensics.py "D:\Music\album" --csv report.csv
 
 # Save an individual report and plots
-conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
+conda run -n lossless-lens python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
 ```
 
 - **Windows bundle:** build a Web entry point that runs without Python; see [build instructions (Chinese)](docs/usage.md#windows-打包).

@@ -49,8 +49,8 @@
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
 conda env create -f environment.yml
-conda run -n flac-forensics python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\Music"
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
 ```
 
 打开 控制台打印的地址（形如 `http://127.0.0.1:<port>`，端口由系统自动分配），勾选曲目后点击「分析所选」或「生成对比」。首次扫描只列出文件，不自动分析。
@@ -72,10 +72,10 @@ conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\M
 
 ```sh
 # 批量分析 FLAC，导出 CSV
-conda run -n flac-forensics python flac_forensics.py "D:\Music\album" --csv report.csv
+conda run -n lossless-lens python flac_forensics.py "D:\Music\album" --csv report.csv
 
 # 单文件报告与图表
-conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
+conda run -n lossless-lens python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
 ```
 
 - **Windows 目录包**：支持构建无需 Python 的 Web 入口，见[打包说明](docs/usage.md#windows-打包)。

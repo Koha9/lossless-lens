@@ -49,8 +49,8 @@ Python 3.12 を推奨します。Conda が使えるターミナルで実行し�
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
 conda env create -f environment.yml
-conda run -n flac-forensics python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\Music"
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
 ```
 
 コンソールに表示されたアドレス（例：`http://127.0.0.1:<port>`、ポートは自動割り当て） を開き、曲を選択して **Analyze selected** または **Compare** をクリックします。最初のスキャンではファイルの一覧のみを取得し、自動解析は行いません。
@@ -72,10 +72,10 @@ conda run --no-capture-output -n flac-forensics python web_app.py --folder "D:\M
 
 ```sh
 # FLAC を一括解析し、CSV を出力
-conda run -n flac-forensics python flac_forensics.py "D:\Music\album" --csv report.csv
+conda run -n lossless-lens python flac_forensics.py "D:\Music\album" --csv report.csv
 
 # 単一ファイルのレポートとグラフを保存
-conda run -n flac-forensics python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
+conda run -n lossless-lens python flac_forensics.py "track.flac" --json report.json --spectrum spectrum.png --spectrogram spectrogram.png
 ```
 
 - **Windows 配布用ビルド**：Python 不要の Web 版を作成できます。[ビルド手順（簡体字中国語）](docs/usage.md#windows-打包)をご覧ください。
