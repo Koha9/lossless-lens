@@ -67,7 +67,7 @@ def full_check():
     run("git", "diff", "--check")
     run(sys.executable, "scripts/test_pre_push.py")
     run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v")
-    run("node", "--test", "tests/test_library_model.js", "tests/test_analysis_queue.js", "tests/test_i18n.js")
+    run("node", "--test", "tests/test_library_model.js", "tests/test_analysis_queue.js", "tests/test_i18n.js", "tests/test_section_model.js")
     # This app has no bundler. The smoke is the assembly check for Python and static assets.
     smoke()
     print("PASS local checks: syntax, diff, Python/JS tests, app assembly", flush=True)

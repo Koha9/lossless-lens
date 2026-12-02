@@ -1,0 +1,161 @@
+"use strict";
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {SECTION_THRESHOLD_DB, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve} = require("../web/section-model.js");
+
+const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
+const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
+const curve = (frequencies, fn) => ({frequencies, values: frequencies.map(fn)});
+
+test("valueAt interpolates linearly on each curve's own grid", () => {
+  const coarse = curve([0, 10, 20], (f) => -f);         // -1 dB per kHz
+  const fine = curve(grid(41, .5), (f) => -2 * f);       // 0.5 kHz bins, -2 dB per kHz
+  near(valueAt(coarse.frequencies, coarse.values, 5), -5);
+  near(valueAt(coarse.frequencies, coarse.values, 12.5), -12.5);
+  near(valueAt(fine.frequencies, fine.values, 5.25), -10.5);
+  near(valueAt(fine.frequencies, fine.values, 0), 0);
+  // Exact grid points return the stored value.
+  assert.equal(valueAt([0, 1, 2], [-3, -7, -9], 1), -7);
+  // Non-linear data: interpolation is between the two neighbouring bins only.
+  near(valueAt([0, 1, 2, 3], [0, -10, -4, -4], 1.25), -8.5);
+});
+
+test("valueAt breaks above the Nyquist (last bin) and outside the grid", () => {
+  const f = [0, 11.025, 22.05];
+  const v = [-1, -2, -3];
+  assert.equal(valueAt(f, v, 22.05), -3);   // exactly at Nyquist: still defined
+  assert.equal(valueAt(f, v, 22.0501), null);
+  assert.equal(valueAt(f, v, -0.1), null);
+  assert.equal(valueAt(f, v, NaN), null);
+  assert.equal(valueAt([], [], 1), null);
+  assert.equal(valueAt([0, 1, 2], [0, null, -2], .5), null); // missing bin: no value, no fill
+});
+
+test("classifyDelta: >= +0.5 rises, <= -0.5 falls, |delta| < 0.5 is flat", () => {
+  assert.equal(SECTION_THRESHOLD_DB, .5);
+  assert.equal(classifyDelta(.5), "up");
+  assert.equal(classifyDelta(.49), "flat");
+  assert.equal(classifyDelta(0), "flat");
+  assert.equal(classifyDelta(-.49), "flat");
+  assert.equal(classifyDelta(-.5), "down");
+  assert.equal(classifyDelta(12), "up");
+  assert.equal(classifyDelta(-12), "down");
+});
+
+test("computeSection compares layer i with layer i-1, rounding so the readout matches the color", () => {
+  const flat = (value) => curve([0, 10], () => value);
+  const section = computeSection([flat(-10), flat(-9.5), flat(-9.51), flat(-10.01), flat(-10.5), flat(-10.5)], 5);
+  assert.deepEqual(section.values, [-10, -9.5, -9.51, -10.01, -10.5, -10.5]);
+  assert.deepEqual(section.segments.map((s) => [s.from, s.to, s.delta, s.kind]), [
+    [0, 1, .5, "up"], [1, 2, -.01, "flat"], [2, 3, -.5, "down"], [3, 4, -.49, "flat"], [4, 5, 0, "flat"]]);
+  // Floating-point noise around the boundary is rounded to 0.01 dB first.
+  const noisy = computeSection([flat(-0.1), flat(0.4)], 5);
+  assert.equal(noisy.segments[0].delta, .5);
+  assert.equal(noisy.segments[0].kind, "up");
+  assert.ok(Object.is(computeSection([flat(-1), flat(-1.001)], 5).segments[0].delta, 0));
+});
+
+test("computeSection breaks the polyline where a track has no value, with no fill-in", () => {
+  const wide = curve(grid(97, .5), (f) => -f);        // 48 kHz Nyquist
+  const narrow = curve(grid(45, .5), (f) => -f / 2);  // 22 kHz Nyquist
+  const section = computeSection([wide, narrow, wide, null, wide], 30);
+  assert.deepEqual(section.values, [-30, null, -30, null, -30]);
+  assert.deepEqual(section.segments, [null, null, null, null]);
+  const data = sectionTraceData(section);
+  for (const kind of ["up", "down", "flat"]) assert.deepEqual(data[kind], {x: [], y: [], z: []});
+  assert.deepEqual(data.points, {x: [30, 30, 30], y: [1, 3, 5], z: [-30, -30, -30]});
+  // Below both Nyquists every layer is connected.
+  const low = computeSection([wide, narrow], 10);
+  assert.deepEqual(low.values, [-10, -5]);
+  assert.equal(low.segments[0].kind, "up");
+});
+
+test("a single track has a value but no segments", () => {
+  const section = computeSection([curve([0, 20], (f) => -f)], 4);
+  assert.deepEqual(section.values, [-4]);
+  assert.deepEqual(section.segments, []);
+  const data = sectionTraceData(section);
+  assert.deepEqual(data.up.x, []);
+  assert.deepEqual(data.points, {x: [4], y: [1], z: [-4]});
+  assert.deepEqual(computeSection([], 4), {f: 4, values: [], segments: []});
+});
+
+test("eight tracks: one solid-colored segment per adjacent pair, grouped by kind", () => {
+  const levels = [-20, -18, -18.2, -25, -25.4, -10, null, -12];
+  const curves = levels.map((level) => level === null ? curve([0, 5], () => -1) : curve([0, 22.05], () => level));
+  const section = computeSection(curves, 12);
+  assert.equal(section.values.length, 8);
+  assert.equal(section.values[6], null); // 5 kHz Nyquist < 12 kHz
+  assert.deepEqual(section.segments.map((s) => s && s.kind), ["up", "flat", "down", "flat", "up", null, null]);
+  assert.deepEqual(section.segments.map((s) => s && s.delta), [2, -.2, -6.8, -.4, 15.4, null, null]);
+  const data = sectionTraceData(section);
+  assert.deepEqual(data.up, {x: [12, 12, null, 12, 12, null], y: [1, 2, null, 5, 6, null], z: [-20, -18, null, -25.4, -10, null]});
+  assert.deepEqual(data.down, {x: [12, 12, null], y: [3, 4, null], z: [-18.2, -25, null]});
+  assert.deepEqual(data.flat.y, [2, 3, null, 4, 5, null]);
+  assert.deepEqual(data.points.y, [1, 2, 3, 4, 5, 6, 8]);
+});
+
+// Orthographic test camera: column-major matrices like Plotly's cameraParams.
+const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+function rotationX(angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1];
+}
+function rotationZ(angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+}
+
+test("makeProjector folds model/view/projection and the data scale; rejects missing internals", () => {
+  const projector = makeProjector({model: identity, view: identity, projection: identity}, [.1, .5, .01], 200, 100);
+  assert.deepEqual(projector.toScreen(0, 0, 0), [100, 50]);
+  assert.deepEqual(projector.toScreen(10, 0, 0), [200, 50]);   // x * 0.1 = 1 NDC → right edge
+  assert.deepEqual(projector.toScreen(0, 2, 0), [100, 0]);     // y * 0.5 = 1 NDC → top edge
+  assert.deepEqual(multiplyMatrices(rotationZ(.3), identity), rotationZ(.3));
+  assert.equal(makeProjector(undefined, [1, 1, 1], 10, 10), null);
+  assert.equal(makeProjector({model: identity, view: identity}, [1, 1, 1], 10, 10), null);
+  assert.equal(makeProjector({model: identity, view: identity, projection: identity}, undefined, 10, 10), null);
+  assert.equal(makeProjector({model: identity, view: identity, projection: identity}, [1, 1, 1], 0, 10), null);
+});
+
+test("screenToFrequency inverts the projection on the middle layer plane in any view", () => {
+  const options = {midLayer: 4.5, floor: -120, xSpan: 48, zSpan: 120, ySpan: 8};
+  for (const [tilt, turn] of [[-1.1, .5], [-.7, -.4], [-1.4, 1.2], [-.3, .9]]) {
+    const view = multiplyMatrices(rotationX(tilt), rotationZ(turn));
+    const projector = makeProjector({model: identity, view, projection: identity}, [1 / 48, 1 / 8, 1 / 120], 900, 460);
+    for (const f of [0, 6, 17.5, 30, 47]) for (const z of [-100, -60, -5]) {
+      const [px, py] = projector.toScreen(f, 4.5, z);
+      near(screenToFrequency(projector, px, py, options), f, 1e-6);
+    }
+  }
+});
+
+test("screenToFrequency falls back to the floor plane when the middle plane is edge-on", () => {
+  // Looking straight down (top view): the vertical plane collapses to a line.
+  const projector = makeProjector({model: identity, view: identity, projection: identity}, [1 / 48, 1 / 8, 1 / 120], 900, 460);
+  const [px, py] = projector.toScreen(20, 2, -120);
+  near(screenToFrequency(projector, px, py, {midLayer: 4.5, floor: -120, xSpan: 48, zSpan: 120, ySpan: 8}), 20, 1e-6);
+});
+
+test("nearestCurve picks the closest projected layer only within the pixel threshold", () => {
+  const view = multiplyMatrices(rotationX(-1.1), rotationZ(.5));
+  const projector = makeProjector({model: identity, view, projection: identity}, [1 / 24, 1 / 4, 1 / 120], 800, 400);
+  const frequencies = grid(49, .5);
+  const curves = [curve(frequencies, (f) => -10 - f), curve(frequencies, (f) => -40 - f), null, curve(grid(23, .5), (f) => -20)];
+  const onSecond = projector.toScreen(8.25, 2, -48.25);
+  const hit = nearestCurve(projector, curves, onSecond[0], onSecond[1], 8);
+  assert.equal(hit.index, 1);
+  assert.ok(hit.distance < 1e-6);
+  assert.equal(nearestCurve(projector, curves, onSecond[0] + 3, onSecond[1] + 3, 8).index, 1);
+  // A hidden layer (null) is never picked; far from every curve returns null.
+  const hiddenSpot = projector.toScreen(5, 3, -20);
+  assert.notEqual(nearestCurve(projector, curves, hiddenSpot[0], hiddenSpot[1], 1)?.index, 2);
+  assert.equal(nearestCurve(projector, curves, -500, -500, 8), null);
+  // The fourth curve stops at 11 kHz: no pick beyond its last point.
+  const beyond = projector.toScreen(20, 4, -20);
+  assert.equal(nearestCurve(projector, [null, null, null, curves[3]], beyond[0], beyond[1], 8), null);
+  // Points beyond the drawn frequency range are not pickable either.
+  const high = projector.toScreen(20, 1, -30);
+  assert.equal(nearestCurve(projector, [curves[0]], high[0], high[1], 8).index, 0);
+  assert.equal(nearestCurve(projector, [curves[0]], high[0], high[1], 8, 16), null);
+});

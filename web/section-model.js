@@ -1,0 +1,157 @@
+"use strict";
+// R-4: pure helpers for the 3D spectrum frequency section. No DOM or Plotly access here, so the
+// rules run in Node: interpolation, adjacent-layer differences, segment coloring and the
+// screen <-> data projection used to follow the pointer and pick the nearest curve.
+
+const LensSection = (() => {
+  // Neutral band for adjacent differences: |delta| < SECTION_THRESHOLD_DB is "flat".
+  const SECTION_THRESHOLD_DB = 0.5;
+
+  // dB of one curve at frequency f by linear interpolation on its own frequency grid (ascending).
+  // Returns null outside the grid (above the track's Nyquist), or when a neighbouring bin is null.
+  function valueAt(frequencies, values, f) {
+    const n = frequencies?.length ?? 0;
+    if (!n || !Number.isFinite(f) || f < frequencies[0] || f > frequencies[n - 1]) return null;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (frequencies[mid] <= f) lo = mid; else hi = mid;
+    }
+    if (frequencies[lo] === f) return Number.isFinite(values[lo]) ? values[lo] : null;
+    if (frequencies[hi] === f) return Number.isFinite(values[hi]) ? values[hi] : null;
+    const a = values[lo], b = values[hi];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const span = frequencies[hi] - frequencies[lo];
+    return span > 0 ? a + (f - frequencies[lo]) / span * (b - a) : a;
+  }
+
+  // Differences are rounded to 0.01 dB before classification, so the readout (two decimals) and
+  // the color always agree: +0.50 is "up", +0.49 is "flat", -0.50 is "down".
+  function roundDelta(delta) {
+    const rounded = Math.round(delta * 100) / 100;
+    return Object.is(rounded, -0) ? 0 : rounded;
+  }
+  function classifyDelta(delta, threshold = SECTION_THRESHOLD_DB) {
+    if (delta >= threshold) return "up";
+    if (delta <= -threshold) return "down";
+    return "flat";
+  }
+
+  // curves: one entry per track layer in display order, {frequencies, values} or null (hidden).
+  // Returns {f, values, segments}: values[i] is the dB of layer i+1 (or null), segments[i-1]
+  // compares layer i+1 with layer i ({from, to, delta, kind}) or is null when either is missing.
+  function computeSection(curves, f, threshold = SECTION_THRESHOLD_DB) {
+    const values = curves.map((curve) => curve ? valueAt(curve.frequencies, curve.values, f) : null);
+    const segments = [];
+    for (let i = 1; i < values.length; i++) {
+      const a = values[i - 1], b = values[i];
+      if (a === null || b === null) { segments.push(null); continue; }
+      const delta = roundDelta(b - a);
+      segments.push({from: i - 1, to: i, delta, kind: classifyDelta(delta, threshold)});
+    }
+    return {f, values, segments};
+  }
+
+  // Plotly scatter3d data for a section: one trace per kind so every segment is a single solid
+  // color (segments separated by nulls), plus the points. Layer i sits at y = i + 1.
+  function sectionTraceData(section) {
+    const empty = () => ({x: [], y: [], z: []});
+    const lines = {up: empty(), down: empty(), flat: empty()};
+    for (const segment of section?.segments || []) {
+      if (!segment) continue;
+      const line = lines[segment.kind];
+      line.x.push(section.f, section.f, null);
+      line.y.push(segment.from + 1, segment.to + 1, null);
+      line.z.push(section.values[segment.from], section.values[segment.to], null);
+    }
+    const points = empty();
+    (section?.values || []).forEach((value, i) => {
+      if (value === null) return;
+      points.x.push(section.f); points.y.push(i + 1); points.z.push(value);
+    });
+    return {up: lines.up, down: lines.down, flat: lines.flat, points};
+  }
+
+  // Screen projection for an orthographic (or perspective) gl3d camera. cameraParams holds
+  // column-major 4x4 model/view/projection matrices and dataScale maps data units to scene
+  // units, as Plotly itself does for 3D annotations. width/height: canvas size in CSS pixels.
+  // Returns null when the inputs are unusable, so callers can fall back.
+  function multiplyMatrices(a, b) {
+    const out = new Array(16).fill(0);
+    for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += a[4 * k + row] * b[4 * column + k];
+      out[4 * column + row] = sum;
+    }
+    return out;
+  }
+  function isMatrix(m) { return m != null && m.length === 16 && Array.prototype.every.call(m, Number.isFinite); }
+  function makeProjector(cameraParams, dataScale, width, height) {
+    if (!cameraParams || !isMatrix(cameraParams.model) || !isMatrix(cameraParams.view) || !isMatrix(cameraParams.projection)) return null;
+    if (!dataScale || dataScale.length < 3 || ![0, 1, 2].every((i) => Number.isFinite(dataScale[i]) && dataScale[i] !== 0)) return null;
+    if (!(width > 0 && height > 0)) return null;
+    const m = multiplyMatrices(cameraParams.projection, multiplyMatrices(cameraParams.view, cameraParams.model));
+    const [sx, sy, sz] = [dataScale[0], dataScale[1], dataScale[2]];
+    // Rows 0, 1 and 3 of the combined matrix, with the data scale folded in.
+    const r0 = [m[0] * sx, m[4] * sy, m[8] * sz, m[12]], r1 = [m[1] * sx, m[5] * sy, m[9] * sz, m[13]], r3 = [m[3] * sx, m[7] * sy, m[11] * sz, m[15]];
+    function ndc(x, y, z) {
+      const w = r3[0] * x + r3[1] * y + r3[2] * z + r3[3];
+      return [(r0[0] * x + r0[1] * y + r0[2] * z + r0[3]) / w, (r1[0] * x + r1[1] * y + r1[2] * z + r1[3]) / w];
+    }
+    function toScreen(x, y, z) {
+      const p = ndc(x, y, z);
+      return [(p[0] + 1) / 2 * width, (1 - p[1]) / 2 * height];
+    }
+    return {ndc, toScreen, width, height};
+  }
+
+  // Frequency under the pointer: the x of the point where the pointer's view ray meets the
+  // vertical plane through the middle layer (y = midLayer). When that plane is seen nearly edge-on
+  // (top or side views) the floor plane (z = floor) is used instead. Pixel coordinates are
+  // relative to the canvas. Returns null when neither plane gives a usable answer.
+  function screenToFrequency(projector, px, py, {midLayer, floor, xSpan = 1, zSpan = 1, ySpan = 1}) {
+    const s = [2 * px / projector.width - 1, 1 - 2 * py / projector.height];
+    const solve = (origin, alongX, other) => {
+      const c = projector.ndc(...origin), a = projector.ndc(...alongX), b = projector.ndc(...other);
+      const ax = a[0] - c[0], ay = a[1] - c[1], bx = b[0] - c[0], by = b[1] - c[1];
+      const det = ax * by - ay * bx;
+      const norm = Math.hypot(ax, ay) * Math.hypot(bx, by);
+      const quality = norm > 0 ? Math.abs(det) / norm : 0;
+      const u = det ? ((s[0] - c[0]) * by - (s[1] - c[1]) * bx) / det : NaN;
+      return {quality, f: u * xSpan};
+    };
+    const wall = solve([0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer, floor + zSpan]);
+    const ground = solve([0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer + ySpan, floor]);
+    const best = wall.quality >= ground.quality * .5 ? wall : ground;
+    return best.quality > 1e-3 && Number.isFinite(best.f) ? best.f : null;
+  }
+
+  function segmentDistance(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+    const t = length > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+  // Nearest curve to a pixel, measured to the projected polyline of each layer (layer i at
+  // y = i + 1). curves entries are {frequencies, values} or null (hidden, not pickable).
+  // Points above maxFrequency (outside the drawn axis range) are not pickable.
+  // Returns {index, distance} when the nearest curve is within maxDistance pixels, else null.
+  function nearestCurve(projector, curves, px, py, maxDistance, maxFrequency = Infinity) {
+    let best = null;
+    curves.forEach((curve, index) => {
+      if (!curve) return;
+      const {frequencies, values} = curve;
+      let previous = null;
+      for (let k = 0; k < frequencies.length && frequencies[k] <= maxFrequency; k++) {
+        if (!Number.isFinite(values[k])) { previous = null; continue; }
+        const point = projector.toScreen(frequencies[k], index + 1, values[k]);
+        const distance = previous ? segmentDistance(px, py, previous[0], previous[1], point[0], point[1]) : Math.hypot(px - point[0], py - point[1]);
+        if (distance <= maxDistance && (!best || distance < best.distance)) best = {index, distance};
+        previous = point;
+      }
+    });
+    return best;
+  }
+
+  return {SECTION_THRESHOLD_DB, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve};
+})();
+if (typeof module !== "undefined") module.exports = LensSection;

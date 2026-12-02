@@ -12,6 +12,7 @@
   <script defer src="/static/i18n.js"></script>
   <script defer src="/static/library-model.js"></script>
   <script defer src="/static/analysis-queue.js"></script>
+  <script defer src="/static/section-model.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -52,7 +53,7 @@
       <div id="legend" class="track-legend" aria-label="当前图表曲目"></div>
       <div id="empty-state" class="empty-state"><h2>选择曲目后开始分析</h2><p>左侧勾选文件或文件夹 → 分析所选；选择少量曲目 → 生成对比。<br>分析状态直接显示在目录树中，点击「详情」查看依据。</p></div>
       <div id="charts" hidden>
-        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">01</span><div><h2>频率响应 <span>Frequency spectrum</span></h2><p>Relative magnitude — Frequency · 全曲平均功率，峰值归一化</p></div></div><button id="export-spectrum" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrum-plot" class="spectrum-plot" aria-label="相对幅度与频率对比图"></div></section>
+        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">01</span><div><h2>频率响应 <span>Frequency spectrum</span></h2><p>Relative magnitude — Frequency · 全曲平均功率，峰值归一化</p></div></div><button id="export-spectrum" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrum-plot" class="spectrum-plot" aria-label="相对幅度与频率对比图"></div><div id="section-readout" class="section-readout" hidden><div class="section-key"><strong>频率截面</strong><span class="section-kind is-up"><i aria-hidden="true"></i>上升 ≥ 0.5 dB</span><span class="section-kind is-down"><i aria-hidden="true"></i>下降 ≤ −0.5 dB</span><span class="section-kind is-flat"><i aria-hidden="true"></i>持平 ±0.5 dB 以内</span><span class="section-note">每段比较相邻两层：第 i 层减第 i−1 层</span></div><div id="section-values" class="section-values"></div></div></section>
         <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">02</span><div><h2>时频分布 <span>Spectrogram</span></h2><p id="spectrogram-caption">Frequency — Time · 相同频率、时间范围与色阶</p></div></div><button id="export-spectrogram" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrogram-plot" class="spectrogram-plot" aria-label="频率与时间对比图"></div><div class="panel-footnote"><span class="scale-key"></span>颜色表示各曲目相对峰值的功率 dB，数值越接近 0，能量越强。</div></section>
         <section class="summary-panel"><div class="summary-heading"><h2>曲目摘要</h2><span>当前图表中的曲目 · 全曲分析</span></div><div class="table-scroll"><table><thead><tr><th>曲目</th><th>采样率 / 位深或编码</th><th>时长</th><th>99% 能量边界</th><th>疑似高频截止</th></tr></thead><tbody id="summary-body"></tbody></table></div></section>
       </div>
