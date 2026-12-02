@@ -1,0 +1,46 @@
+{
+  "listRowsVisible": 411,
+  "statusText": "分析完成 · 已处理 7 / 7 · 成功 7 · 失败 0 · 未启动 0",
+  "progressHidden": false,
+  "folderBadges": "[[\"已分析 3/3 · 最高 0\",\"已分析 3/3 · 最高 0\",\"2/3\",\"已选 2 / 3 首（含子文件夹）\"],[\"已分析 4/4 · 可疑 1 · 最高 75\",\"已分析 4/4 · 可疑 1 · 最高 75\",\"0/4\",\"已选 0 / 4 首（含子文件夹）\"],[\"已分析 4/4 · 可疑 1 · 最高 75\",\"已分析 4/4 · 可疑 1 · 最高 75\",\"0/4\",\"已选 0 / 4 首（含子文件夹）\"]]",
+  "chartArea2d": "{\"total\":449664,\"parts\":{\"spectrum-plot\":{\"w\":916,\"h\":350,\"top\":345},\"spectrogram-plot\":{\"w\":916,\"h\":141,\"top\":759}}}",
+  "dragmode": "pan,pan",
+  "axisTitles": "[[\"xaxis\",\"Time (s)\"],[\"yaxis\",\"Frequency (kHz)\"],[\"xaxis2\",\"Time (s)\"],[\"yaxis2\",\"Frequency (kHz)\"],[\"xaxis3\",\"Time (s)\"],[\"yaxis3\",\"Frequency (kHz)\"],[\"xaxis4\",\"Time (s)\"],[\"yaxis4\",\"Frequency (kHz)\"]]",
+  "regress": {
+    "dragPan": {
+      "before": "[0,48]",
+      "after": "[7.015834348355663,55.01583434835566]",
+      "dragmode": "pan,pan",
+      "pass": true
+    },
+    "legendHide": {
+      "hidden": true,
+      "visible": "legendonly",
+      "restored": true
+    },
+    "legendHighlight": {
+      "highlightId": true,
+      "widths": "[1.5,3.3000000000000003,1.5,1.5]"
+    },
+    "chartLink": {
+      "focused": true,
+      "selectionUnchanged": true,
+      "rowFocused": true,
+      "infoBar": "FLAC44.1 kHz16 bit立体声0:20平均 1010 kbps2.4 MB",
+      "ctrlToggled": true
+    },
+    "shiftRange": {
+      "selected": 4,
+      "expected": 4,
+      "pass": true
+    },
+    "section3d": {
+      "section": true,
+      "readout": "f = 33.984 kHz101 Genuine 44k16—·202 HiRes 96k24-37.5 dB·304 Upscaled from …—·405 Lowpass 16k—",
+      "scene": "turntable"
+    }
+  },
+  "chartArea3d": "{\"total\":421274,\"parts\":{\"spectrum-plot\":{\"w\":916,\"h\":460,\"top\":381},\"spectrogram-plot\":{\"w\":916,\"h\":0,\"top\":964}}}",
+  "englishHan": "[]",
+  "narrowOverflow": -15
+}
