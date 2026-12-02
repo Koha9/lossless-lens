@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import sys
@@ -38,9 +39,13 @@ class VersionTests(unittest.TestCase):
         self.assertIn("0.3.0", result.stdout)
 
     def test_help_lists_version(self):
+        # Help text is Chinese. Run the child in UTF-8 mode, like the frozen exe
+        # (build_onedir.ps1 --python-option 'X utf8'); otherwise a piped stdout on
+        # English Windows runners uses cp1252 and argparse raises UnicodeEncodeError.
+        env = {**os.environ, "PYTHONUTF8": "1"}
         result = subprocess.run([sys.executable, str(ROOT / "web_app.py"), "--help"],
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0)
+                                capture_output=True, encoding="utf-8", env=env, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--version", result.stdout)
 
     def test_version_module_has_no_file_lookups(self):
