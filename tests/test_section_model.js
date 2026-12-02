@@ -1,7 +1,7 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve} = require("../web/section-model.js");
+const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
@@ -221,4 +221,70 @@ test("pointerFrequency uses the middle plane off the curves and clamps to [0, xM
     const f = pointerFrequency(projector, curves, x, y, options).f;
     assert.ok(f >= 0 && f <= 48, String(f));
   }
+});
+
+// Filtered vector as Plotly's gl3d camera stores it: one time per keyframe, `dimension` values each.
+const vector = (times, dimension = 2) => ({dimension, _time: [...times],
+  _state: times.flatMap((t) => Array.from({length: dimension}, (_, k) => t * 10 + k)),
+  _velocity: times.flatMap((t) => Array.from({length: dimension}, (_, k) => -(t * 10 + k)))});
+
+test("trimFutureKeyframes drops only keyframes later than now, with their state and velocity", () => {
+  const v = vector([100, 200, 300, 800, 900]);
+  assert.equal(trimFutureKeyframes(v, 350), 2);
+  assert.deepEqual(v._time, [100, 200, 300]);
+  assert.deepEqual(v._state, [1000, 1001, 2000, 2001, 3000, 3001]);
+  assert.deepEqual(v._velocity, [-1000, -1001, -2000, -2001, -3000, -3001]);
+  // A keyframe exactly at now is not in the future.
+  const exact = vector([100, 350], 3);
+  assert.equal(trimFutureKeyframes(exact, 350), 0);
+  assert.deepEqual(exact._time, [100, 350]);
+  assert.equal(exact._state.length, 6);
+  // Nothing in the future: unchanged.
+  const past = vector([1, 2, 3]);
+  assert.equal(trimFutureKeyframes(past, 10), 0);
+  assert.deepEqual(past, vector([1, 2, 3]));
+});
+
+test("trimFutureKeyframes keeps at least one keyframe", () => {
+  const v = vector([500, 1000]);
+  assert.equal(trimFutureKeyframes(v, 0), 1);
+  assert.deepEqual(v._time, [500]);
+  assert.deepEqual(v._state, [5000, 5001]);
+  const single = vector([500]);
+  assert.equal(trimFutureKeyframes(single, 0), 0);
+  assert.deepEqual(single._time, [500]);
+});
+
+test("trimFutureKeyframes leaves anything that is not a consistent filtered vector untouched", () => {
+  for (const value of [null, undefined, 0, "x", {}, {_time: [1, 900]}, {dimension: 2, _time: [1, 900], _state: [0, 0, 0, 0]}]) {
+    const before = JSON.stringify(value);
+    assert.equal(trimFutureKeyframes(value, 10), 0);
+    assert.equal(JSON.stringify(value), before);
+  }
+  const badDimension = {...vector([1, 900]), dimension: 0};
+  assert.equal(trimFutureKeyframes(badDimension, 10), 0);
+  assert.deepEqual(badDimension._time, [1, 900]);
+  // State length that does not match time × dimension: do not guess.
+  const mismatched = vector([1, 900]);
+  mismatched._state.pop();
+  assert.equal(trimFutureKeyframes(mismatched, 10), 0);
+  assert.deepEqual(mismatched._time, [1, 900]);
+  const v = vector([1, 900]);
+  assert.equal(trimFutureKeyframes(v, NaN), 0);
+  assert.deepEqual(v._time, [1, 900]);
+});
+
+test("trimFutureCameraKeyframes trims every camera component and skips foreign entries", () => {
+  // Plotly's turntable mode setter queues lookAt at now and now + 500 ms.
+  const now = 1000;
+  const active = {center: vector([0, now, now + 500], 3), up: vector([0, now, now + 500], 3),
+    rotation: vector([0, now + 500], 4), distance: vector([0], 1), note: "not a vector", empty: null};
+  assert.equal(trimFutureCameraKeyframes(active, now + 1), 3);
+  assert.deepEqual(active.center._time, [0, now]);
+  assert.deepEqual(active.up._time, [0, now]);
+  assert.deepEqual(active.rotation._time, [0]);
+  assert.equal(active.rotation._state.length, 4);
+  assert.deepEqual(active.distance._time, [0]);
+  assert.equal(active.note, "not a vector");
+  for (const missing of [null, undefined, 42, "camera"]) assert.equal(trimFutureCameraKeyframes(missing, now), 0);
 });

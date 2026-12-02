@@ -759,6 +759,7 @@ async function drawSpectrum(context) {
   if (!is3d) prepareSection(null);
   $("spectrum-plot").style.height = is3d ? "460px" : "350px";
   await Plotly.react("spectrum-plot", traces, layout, plotConfig);
+  if (is3d) trimFutureCamera("spectrum-plot");
   bindChartClicks("spectrum-plot");
   bindSpectrumSection();
   if (state.highlightId) applySpectrumHighlight();
@@ -837,6 +838,7 @@ async function drawSpectrogram(context) {
   $("spectrogram-plot").style.height = `${is3d ? 570 : rows * 250 + 70}px`;
   setText($("spectrogram-caption"), is3d ? "Frequency — Time · 高度代表曲目层，颜色代表相对功率" : "Frequency — Time · 相同频率、时间范围与色阶");
   await Plotly.react("spectrogram-plot", traces, layout, plotConfig);
+  if (is3d) trimFutureCamera("spectrogram-plot");
   bindChartClicks("spectrogram-plot");
 }
 // R-3: chart clicks focus a track. Plotly.purge drops gd.on listeners, so the flag is reset there.
@@ -858,7 +860,21 @@ function bindChartClicks(id) {
 for (const id of ["spectrum-plot", "spectrogram-plot"]) {
   $(id).addEventListener("pointerdown", (event) => {
     for (const key of Object.keys(chartModifiers)) chartModifiers[key] = event[key];
+    // A press may start a 3D rotation: drop the camera lock left by earlier restyles, and hold
+    // section/highlight restyles (each one would lock the camera again) until the button is up.
+    trimFutureCamera(id);
+    if (id === "spectrum-plot") holdSectionUpdates();
   }, true);
+}
+// Plotly gl3d drag-delay workaround: each restyle/react queues a camera keyframe 500 ms ahead and
+// rotation input before it is dropped. Removes those future keyframes (Plotly internals; missing
+// pieces leave the camera untouched). See LensSection.trimFutureCameraKeyframes.
+function trimFutureCamera(id) {
+  try {
+    const plot = $(id);
+    const active = plot?._fullLayout?.scene?._scene?.camera?.view?._active;
+    if (active) LensSection.trimFutureCameraKeyframes(active, performance.now());
+  } catch { /* Internals changed: keep Plotly's own behaviour. */ }
 }
 function trackColor(id) {
   const index = state.displayed.findIndex((d) => d.id === id);
@@ -916,7 +932,10 @@ function applySpectrumHighlight() {
   const indices = plot.data.flatMap((trace, i) => trace.lensSection ? [] : [i]);
   const ids = indices.map((i) => plot.data[i].meta);
   const {widths, opacities} = highlightStyles(ids, state.highlightId, spectrumLineWidth(state.mode === "3d"));
-  Plotly.restyle(plot, {"line.width": widths, opacity: opacities}, indices).catch(() => {});
+  const is3d = state.mode === "3d";
+  Plotly.restyle(plot, {"line.width": widths, opacity: opacities}, indices).catch(() => {}).finally(() => {
+    if (is3d) trimFutureCamera("spectrum-plot");
+  });
 }
 // R-4: 3D spectrum frequency section. The pointer position is projected back onto the
 // Frequency axis with the scene camera (Plotly internals), so the section follows the pointer
@@ -926,7 +945,7 @@ const SECTION_HIT_PX = 8; // Hover highlight and 3D click pick a curve within th
 const SECTION_STEPS = 2000; // f is quantized to 1/2000 of the axis; an unchanged step is not redrawn.
 const sectionColors = {up: "#ff3b3b", down: "#2f6dff", flat: "#8a9399", point: "#f2f5f3"};
 const sectionState = {ids: [], curves: [], count: 0, xMax: 0, floor: 0, base: -1, key: null, section: null,
-  pointer: null, frame: 0, busy: false, hoverId: null, warned: false, down: null, fallbackPick: null, updates: 0};
+  pointer: null, frame: 0, busy: false, hoverId: null, warned: false, down: null, fallbackPick: null, updates: 0, pressed: false};
 // Returns the section traces to append to the 3D spectrum (empty until the pointer moves), or
 // resets the section for 2D (context null).
 function prepareSection(context) {
@@ -970,11 +989,26 @@ function spectrumProjector() {
   return null;
 }
 function scheduleSectionFrame() {
-  if (!sectionState.frame) sectionState.frame = requestAnimationFrame(sectionFrame);
+  if (!sectionState.pressed && !sectionState.frame) sectionState.frame = requestAnimationFrame(sectionFrame);
 }
+// While a button is held over the 3D spectrum the section stays at its current f and no section
+// or highlight restyle runs; following resumes with the next mousemove after release.
+function holdSectionUpdates() {
+  sectionState.pressed = true;
+  if (sectionState.frame) cancelAnimationFrame(sectionState.frame);
+  sectionState.frame = 0;
+}
+function releaseSectionUpdates() {
+  if (!sectionState.pressed) return;
+  sectionState.pressed = false;
+  // The pointer left the plot during the press: clear the section as mouseleave would have.
+  if (!sectionState.pointer) scheduleSectionFrame();
+}
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, releaseSectionUpdates, true);
+window.addEventListener("blur", releaseSectionUpdates);
 function sectionFrame() {
   sectionState.frame = 0;
-  if (!sectionState.count || state.mode !== "3d") return;
+  if (sectionState.pressed || !sectionState.count || state.mode !== "3d") return;
   // One restyle at a time; a render in progress replaces the traces anyway.
   if (sectionState.busy || renderPromise) { scheduleSectionFrame(); return; }
   const pointer = sectionState.pointer;
@@ -1026,6 +1060,7 @@ function showSection(f) {
     [0, 1, 2, 3].map((i) => sectionState.base + i)).catch(() => {}).finally(() => {
     sectionState.busy = false;
     sectionState.updates++;
+    trimFutureCamera("spectrum-plot");
   });
 }
 function renderSectionReadout(section) {
@@ -1083,6 +1118,7 @@ function bindSpectrumSection() {
   plot.addEventListener("mousemove", (event) => {
     if (state.mode !== "3d" || !sectionState.count) return;
     if (event.buttons) return; // Rotating or panning: the camera is changing.
+    releaseSectionUpdates(); // In case the release happened where no pointerup reached us.
     sectionState.pointer = {x: event.clientX, y: event.clientY};
     scheduleSectionFrame();
   });
