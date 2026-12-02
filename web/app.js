@@ -159,7 +159,8 @@ function updateSelection() {
   $("select-all").disabled = state.busy || !state.tracks.length;
   for (const {badge, ids, checkbox} of folderBadges) {
     const selected = selectionSummary(ids, state.selected);
-    setText(badge, `${selected.count}/${ids.length}`);
+    // U-9: the selection count reads "✓2" so it cannot be mistaken for the "analyzed n/m" badge.
+    badge.textContent = selected.count ? `✓${selected.count}` : "";
     badge.classList.toggle("has-selection", selected.count > 0);
     LensI18n.attribute(badge, "title", `已选 ${selected.count} / ${ids.length} 首（含子文件夹）`);
     checkbox.checked = selected.checked;
@@ -415,6 +416,17 @@ function trackRow(track, compact = false) {
   row.append(label, details);
   return row;
 }
+// U-9: the folder badge shows only the key fact; the full summary stays in its title.
+function folderBadgeText(results) {
+  const statuses = results.map((r) => r.status);
+  if (statuses.some((s) => s === "queued" || s === "running")) return "分析中";
+  const scores = results.filter((r) => ["clear", "suspicious", "lossy", "inconclusive"].includes(r.status) && Number.isFinite(r.score)).map((r) => r.score);
+  const suspicious = statuses.filter((s) => s === "suspicious").length;
+  if (scores.length) return `${suspicious ? `可疑 ${suspicious} · ` : ""}最高 ${Math.max(...scores)}`;
+  const failures = statuses.filter((s) => s === "error").length;
+  if (failures) return `失败 ${failures}`;
+  return statuses.some((s) => s !== "unanalysed") ? "已分析" : "未分析";
+}
 function visibleLibraryRows() {
   return [...$("track-list").querySelectorAll(".track-row, .folder-summary")]
     // checkVisibility() also excludes rows inside closed <details> (content-visibility: hidden).
@@ -478,7 +490,7 @@ function renderLibrary() {
         copy.append(element("span", "folder-name", child.name));
         const aggregate = summarizeResults(ids.map(reportFor));
         paintResult(summary, aggregate);
-        const status = element("span", "analysis-badge", aggregate.label);
+        const status = element("span", "analysis-badge", folderBadgeText(ids.map(reportFor)));
         LensI18n.attribute(status, "title", aggregate.label);
         copy.append(status);
         LensI18n.attribute(summary, "title", `${child.key.slice(1)} · 勾选包含全部子文件（含搜索隐藏项）；颜色取已完成文件中的最高评分`);
@@ -526,9 +538,11 @@ async function scan() {
     state.errors.clear();
     state.reports.clear();
     state.infos.clear();
+    clearTimeout(progressHideTimer);
     $("analysis-progress").hidden = true;
     state.displayed = [];
     $("folder").value = result.folder;
+    updateFolderTitle();
     $("search").value = "";
     setText($("track-count"), result.tracks.length);
     await scheduleRender();
@@ -539,6 +553,8 @@ async function scan() {
     setBusy(false);
   }
 }
+const PROGRESS_HIDE_MS = 3000;
+let progressHideTimer = 0;
 async function analyzeSelected() {
   if (state.busy || !state.selected.size) return;
   const tracks = state.tracks.filter((t) => state.selected.has(t.id));
@@ -546,6 +562,7 @@ async function analyzeSelected() {
   state.stopRequested = false;
   state.analyzing = true;
   setBusy(true);
+  clearTimeout(progressHideTimer);
   $("analysis-progress").hidden = false;
   $("analysis-meter").max = tracks.length;
   $("analysis-meter").value = 0;
@@ -554,8 +571,6 @@ async function analyzeSelected() {
     state.stopRequested = snapshot.status === "stopping" || snapshot.status === "stopped";
     const label = {idle: "未开始", running: "分析中", stopping: "停止中（等待在途请求）", stopped: "已停止", completed: "分析完成"}[snapshot.status];
     const text = `${label} · 已处理 ${snapshot.completed} / ${snapshot.total} · 成功 ${snapshot.succeeded} · 失败 ${snapshot.failed} · 未启动 ${snapshot.notStarted}`;
-    setText($("analysis-progress-text"), text);
-    setText($("analysis-counts"), text);
     $("analysis-meter").value = snapshot.completed;
     $("analysis-active").replaceChildren();
     for (const {item} of snapshot.active) $("analysis-active").append(element("li", "transfer-path", `${item.relative_path} · 正在处理`));
@@ -584,6 +599,8 @@ async function analyzeSelected() {
     state.analyzing = false;
     setBusy(false);
     progress(state.analysisRun.getSnapshot());
+    // U-1: the status line keeps the final counts; the progress box collapses shortly after.
+    progressHideTimer = setTimeout(() => { $("analysis-progress").hidden = true; }, PROGRESS_HIDE_MS);
   }
 }
 
@@ -804,11 +821,13 @@ async function drawSpectrogram(context) {
     } else {
       const suffix = i === 0 ? "" : String(i + 1);
       const column = i % columns, row = Math.floor(i / columns);
-      const xGap = columns === 1 ? 0 : .105, yGap = rows === 1 ? 0 : .20;
+      const xGap = columns === 1 ? 0 : .06, yGap = rows === 1 ? 0 : .13; // U-10: no repeated axis titles in the gaps.
       const width = (1 - xGap * (columns - 1)) / columns, height = (1 - yGap * (rows - 1)) / rows;
       const x0 = column * (width + xGap), y1 = 1 - row * (height + yGap);
-      layout[`xaxis${suffix}`] = {...axis(timeTitle, [0, r.time]), domain: [x0, x0 + width], anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
-      layout[`yaxis${suffix}`] = {...axis("Frequency (kHz)", [0, r.frequency]), domain: [y1 - height, y1], anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
+      // U-10: axis titles only on the left column (y) and on the lowest subplot of each column (x).
+      const bottom = i + columns >= count;
+      layout[`xaxis${suffix}`] = {...axis(bottom ? timeTitle : "", [0, r.time]), domain: [x0, x0 + width], anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
+      layout[`yaxis${suffix}`] = {...axis(column === 0 ? "Frequency (kHz)" : "", [0, r.frequency]), domain: [y1 - height, y1], anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
       layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
       traces.push({type: "heatmap", name, meta: d.id, x: times, y: s.frequency_khz, z: s.relative_db,
         xaxis: `x${suffix}`, yaxis: `y${suffix}`, coloraxis: "coloraxis", zsmooth: false, connectgaps: false, hoverongaps: false,
@@ -1148,6 +1167,9 @@ $("interface-language").addEventListener("change", () => {
   scheduleRender().catch(renderError);
 });
 $("scan-form").addEventListener("submit", (event) => { event.preventDefault(); scan(); });
+// U-11: long folder paths are cut off in the input; hovering shows the full path.
+function updateFolderTitle() { LensI18n.attribute($("folder"), "title", $("folder").value); }
+$("folder").addEventListener("input", updateFolderTitle);
 $("search").addEventListener("input", () => {
   renderLibrary();
   reportHiddenFocus();
@@ -1235,8 +1257,11 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
     }
     state.settingsReady = true;
     $("folder").value = config.default_folder;
-    $("format-help").title = config.supported_extensions.join(" / ");
-    setText($("format-help"), config.ffmpeg_available ? "包含子文件夹 · 常见无损 / 有损音频" : "包含子文件夹 · M4A / AAC 等格式需安装 FFmpeg");
+    updateFolderTitle();
+    // U-6: the format note lives in the "?" tip; a missing FFmpeg stays visible as a warning.
+    const formatHelp = config.ffmpeg_available ? "包含子文件夹 · 常见无损 / 有损音频" : "包含子文件夹 · M4A / AAC 等格式需安装 FFmpeg";
+    for (const name of ["title", "aria-label"]) LensI18n.attribute($("format-help"), name, `${formatHelp}\n${config.supported_extensions.join(" / ")}`);
+    $("format-warning").hidden = Boolean(config.ffmpeg_available);
     await scan();
   } catch (error) { message(error.message, "error"); }
 })();

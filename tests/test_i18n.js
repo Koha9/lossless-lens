@@ -77,3 +77,15 @@ test("chart focus and legend controls are localized", () => {
   }
   assert.equal(translate("隐藏曲线：$1 专辑.flac", "en"), "Hide curve: $1 专辑.flac", "file names stay verbatim");
 });
+
+test("C1 folder badges, help tips and the format note are localized", () => {
+  for (const source of ["最高 0", "可疑 2 · 最高 75", "失败 1", "分析中", "已分析", "未分析",
+    "包含子文件夹 · 常见无损 / 有损音频\n.flac / .wav / .mp3", "包含子文件夹 · M4A / AAC 等格式需安装 FFmpeg\n.flac / .wav"]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("可疑 2 · 最高 75", "en"), "Suspicious 2 · Max 75");
+  assert.equal(translate("包含子文件夹 · 常见无损 / 有损音频\n.flac / .wav", "en"), "Includes subfolders · Lossless / lossy audio\n.flac / .wav",
+    "the extension list stays verbatim");
+  assert.equal(translate("采样率 / 位深或编码", "en"), "采样率 / 位深或编码", "the unused legacy entry is gone");
+});
