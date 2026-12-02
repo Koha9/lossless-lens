@@ -50,6 +50,11 @@ function shortName(name, size = 40) {
   const stem = name.replace(/\.(flac|wav|wave|aiff?|aifc|mp[23]|m4[ab]|aac|og[ag]|opus|wma|ape|wv|caf)$/i, "");
   return stem.length > size ? `${stem.slice(0, size - 1)}…` : stem;
 }
+// Names such as "01 Title" already carry a number, so only unnumbered names get the display index.
+function numberedName(name, index, size, separator = " · ") {
+  const label = shortName(name, size);
+  return /^\d/.test(label) ? label : `${String(index + 1).padStart(2, "0")}${separator}${label}`;
+}
 function duration(seconds) {
   const total = Math.round(seconds);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -139,7 +144,14 @@ function updateSelection() {
   const max = state.mode === "2d" ? 4 : 8;
   setText($("selection-count"), `已选 ${selectedTracks.length} / ${state.tracks.length} 首`);
   setText($("selection-help"), `批量分析不限数量 · ${state.mode.toUpperCase()} 对比最多 ${max} 首`);
-  $("compare").disabled = state.busy || !state.selected.size || state.selected.size > max;
+  let compareBlocked = "";
+  if (state.busy) compareBlocked = "任务进行中，完成后可生成对比";
+  else if (!state.selected.size) compareBlocked = "先勾选要对比的曲目";
+  else if (state.selected.size > max) compareBlocked = state.mode === "2d" ? "2D 最多 4 首，可切到 3D 对比 8 首" : "3D 最多 8 首，请减少勾选";
+  $("compare").disabled = Boolean(compareBlocked);
+  if (compareBlocked) LensI18n.attribute($("compare"), "title", compareBlocked);
+  else $("compare").removeAttribute("title");
+  if (!state.busy && state.selected.size > max) setText($("selection-help"), compareBlocked);
   setText($("compare"), `生成对比${state.selected.size ? ` · ${state.selected.size} 首` : ""} ↗`);
   $("analyze-selected").disabled = state.busy || !state.selected.size;
   setText($("analyze-selected"), `分析所选${state.selected.size ? ` · ${state.selected.size} 首` : ""}`);
@@ -601,7 +613,7 @@ function renderLegendAndSummary() {
     const item = element("div", "legend-item");
     const swatch = element("span", "swatch");
     swatch.style.background = palette[i];
-    const label = element("span", "", `${String(i + 1).padStart(2, "0")}  ${shortName(d.name, 60)}`);
+    const label = element("span", "", numberedName(d.name, i, 60, "  "));
     item.title = d.name;
     item.append(swatch, label);
     $("legend").append(item);
@@ -626,12 +638,13 @@ async function drawSpectrum(context) {
   });
   const layout = commonLayout();
   if (is3d) {
-    layout.scene = {xaxis: axis("Frequency (kHz)", [0, r.frequency]), yaxis: {...axis("曲目", [.5, context.data.length + .5]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((_, i) => t(`曲目 ${i + 1}`))}, zaxis: axis("Relative magnitude (dB)", [r.floor, 0]), camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: context.gap, z: .85}, bgcolor: "#151c21"};
+    layout.scene = {xaxis: axis("Frequency (kHz)", [0, r.frequency]), yaxis: {...axis("曲目", [.5, context.data.length + .5]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((d) => escapePlotText(shortName(d.name, 16)))}, zaxis: axis("Relative magnitude (dB)", [r.floor, 0]), camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: context.gap, z: .85}, bgcolor: "#151c21"};
     layout.margin = {l: 10, r: 10, t: 5, b: 10};
   } else {
     layout.xaxis = axis("Frequency (kHz)", [0, r.frequency]);
     layout.yaxis = axis("Relative magnitude (dB)", [r.floor, 3]);
     layout.hovermode = "closest";
+    layout.dragmode = "pan";
   }
   $("spectrum-plot").style.height = is3d ? "460px" : "350px";
   await Plotly.react("spectrum-plot", traces, layout, plotConfig);
@@ -677,6 +690,7 @@ async function drawSpectrogram(context) {
     layout.annotations = [];
     layout.margin = {l: 60, r: 66, t: 45, b: 55};
     layout.coloraxis = {colorscale, cmin: r.floor, cmax: 0, colorbar};
+    layout.dragmode = "pan";
   }
   context.data.forEach((d, i) => {
     const s = is3d ? reduceHeatmap(d) : d.spectrogram;
@@ -697,7 +711,7 @@ async function drawSpectrogram(context) {
       const x0 = column * (width + xGap), y1 = 1 - row * (height + yGap);
       layout[`xaxis${suffix}`] = {...axis(timeTitle, [0, r.time]), domain: [x0, x0 + width], anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
       layout[`yaxis${suffix}`] = {...axis("Frequency (kHz)", [0, r.frequency]), domain: [y1 - height, y1], anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
-      layout.annotations.push({text: `${String(i + 1).padStart(2, "0")} · ${escapePlotText(shortName(d.name, mobile ? 36 : 32))}`, x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
+      layout.annotations.push({text: escapePlotText(numberedName(d.name, i, mobile ? 36 : 32)), x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
       traces.push({type: "heatmap", name, x: times, y: s.frequency_khz, z: s.relative_db,
         xaxis: `x${suffix}`, yaxis: `y${suffix}`, coloraxis: "coloraxis", zsmooth: false, connectgaps: false, hoverongaps: false,
         hovertemplate: `%{x:.2f} ${r.relativeTime ? "%" : "s"}<br>%{y:.2f} kHz<br>%{z:.0f} dB<extra>${name}</extra>`});
