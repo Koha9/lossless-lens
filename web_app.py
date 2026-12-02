@@ -10,6 +10,7 @@ import ipaddress
 import multiprocessing
 import os
 import socket
+import sys
 from pathlib import Path
 import threading
 import secrets
@@ -130,6 +131,17 @@ def lan_urls(host: str, port: int) -> list[str]:
         return []
     addresses = local_ipv4_addresses() if is_wildcard_host(host) else [_url_host(host)]
     return [f"http://{address}:{port}" for address in addresses]
+
+
+def use_utf8_stdio() -> None:
+    """Source runs only: write stdout/stderr as UTF-8 so Chinese --help text cannot crash on a
+    cp1252 pipe or redirect. Output text is unchanged; the frozen exe keeps its own streams."""
+    if getattr(sys, "frozen", False):
+        return
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "").replace("_", "")
+        if encoding != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -419,6 +431,7 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    use_utf8_stdio()
     import uvicorn
 
     args = build_parser().parse_args()
