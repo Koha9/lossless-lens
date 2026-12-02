@@ -50,6 +50,8 @@ bot 派活时写明：目标（指向规格）；验收条目（每条附可执�
 ## 环境（Windows）
 - 项目解释器：`K:\DevEnv\conda\envs\lossless-lens\python.exe`（conda 环境，基于 `environment.yml` 加 `requirements-dev.txt`）。命令里写绝对路径，不用裸 `python`/`pip`。
 - 不自己建环境、不装软件；缺 FFmpeg、pwsh 7 等工具时交给 Windows-Server 安装。
+- `scripts/test_pre_push.py`（完整检查的一部分）需要 PATH 里有 `sh`：在 PowerShell 中先把 `C:\Program Files\Git\usr\bin` 加到本进程 PATH 前面。
+- FFmpeg 装在 `K:\Tools\ffmpeg\ffmpeg-9.1-full_build\bin`，已加入系统 PATH，但已在运行的进程（重启 Orca 前）看不到；本地检查前同样加到本进程 PATH 前面，否则编解码测试会被跳过。
 - 不提交 `.conda-env` 等本地环境文件。
 
 ## 检查
@@ -57,6 +59,7 @@ bot 派活时写明：目标（指向规格）；验收条目（每条附可执�
 
 ```powershell
 $PY = 'K:\DevEnv\conda\envs\lossless-lens\python.exe'
+$env:PATH = 'C:\Program Files\Git\usr\bin;K:\Tools\ffmpeg\ffmpeg-9.1-full_build\bin;' + $env:PATH
 & $PY scripts/project_check.py --smoke   # 冒烟：静态资源、扫描、真实 FLAC 分析
 & $PY scripts/project_check.py           # 完整检查：语法/差异、全部 Python/JS 测试、应用装配
 & $PY -m unittest tests.test_version -v  # 单个测试模块（未装 pytest，用 unittest）
