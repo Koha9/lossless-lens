@@ -1,7 +1,7 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {SECTION_THRESHOLD_DB, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve} = require("../web/section-model.js");
+const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve} = require("../web/section-model.js");
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
@@ -158,4 +158,67 @@ test("nearestCurve picks the closest projected layer only within the pixel thres
   const high = projector.toScreen(20, 1, -30);
   assert.equal(nearestCurve(projector, [curves[0]], high[0], high[1], 8).index, 0);
   assert.equal(nearestCurve(projector, [curves[0]], high[0], high[1], 8, 16), null);
+});
+
+// Default-like orthographic view with 6 layers, as in the review report.
+function sixLayerScene() {
+  const view = multiplyMatrices(rotationX(-1.1), rotationZ(.5));
+  const projector = makeProjector({model: identity, view, projection: identity}, [1 / 48, 1 / 6, 1 / 120], 900, 460);
+  const frequencies = grid(97, .5); // 0..48 kHz
+  const curves = Array.from({length: 6}, (_, i) => curve(frequencies, (f) => -5 - 15 * i - f / 2));
+  return {projector, curves, options: {floor: -120, xMax: 48, hitPx: 8}};
+}
+
+test("frequencyOnLayer solves on the given layer plane, front and back, in any view", () => {
+  for (const [tilt, turn] of [[-1.1, .5], [-.7, -.4], [-1.3, 1.1]]) {
+    const view = multiplyMatrices(rotationX(tilt), rotationZ(turn));
+    const projector = makeProjector({model: identity, view, projection: identity}, [1 / 48, 1 / 6, 1 / 120], 900, 460);
+    for (const layer of [1, 3.5, 6]) for (const f of [0, 10, 15.9, 18, 47]) {
+      const [px, py] = projector.toScreen(f, layer, -55);
+      near(frequencyOnLayer(projector, px, py, layer, {floor: -120, xSpan: 48, zSpan: 120}), f, 1e-6);
+    }
+  }
+  // Edge-on plane (top view): no answer instead of a wild value.
+  const top = makeProjector({model: identity, view: identity, projection: identity}, [1 / 48, 1 / 6, 1 / 120], 900, 460);
+  assert.equal(frequencyOnLayer(top, 450, 230, 3, {floor: -120, xSpan: 48, zSpan: 120}), null);
+});
+
+test("pointerFrequency: a pointer on layer 1, 4 or 6 gives the frequency of the pointed point", () => {
+  const {projector, curves, options} = sixLayerScene();
+  for (const [layer, f] of [[1, 10], [4, 15.9], [6, 18], [6, .2], [1, 47.5]]) {
+    const value = valueAt(curves[layer - 1].frequencies, curves[layer - 1].values, f);
+    const [px, py] = projector.toScreen(f, layer, value);
+    const result = pointerFrequency(projector, curves, px, py, options);
+    assert.equal(result.hit.index, layer - 1);
+    near(result.f, f, 1e-6);
+    near(result.hit.frequency, f, 1e-6);
+    // The middle-plane answer would be elsewhere for front and back layers.
+    assert.ok(Math.abs(screenToFrequency(projector, px, py, {midLayer: 3.5, floor: -120, xSpan: 48, zSpan: 120, ySpan: 6}) - f) > .5);
+  }
+  // A few pixels off the curve: still that layer, f from that layer's plane under the pointer.
+  const [px, py] = projector.toScreen(12, 4, -56);
+  const off = pointerFrequency(projector, curves, px, py - 3, options);
+  assert.equal(off.hit.index, 3);
+  near(off.f, frequencyOnLayer(projector, px, py - 3, 4, {floor: -120, xSpan: 48, zSpan: 120}), 1e-9);
+  assert.ok(Math.abs(off.f - 12) < .5);
+});
+
+test("pointerFrequency uses the middle plane off the curves and clamps to [0, xMax]", () => {
+  const {projector, curves, options} = sixLayerScene();
+  const [mx, my] = projector.toScreen(20, 3.5, -115);
+  const middle = pointerFrequency(projector, curves, mx, my, options);
+  assert.equal(middle.hit, null);
+  near(middle.f, 20, 1e-6);
+  // Beyond either end of the frequency axis the section stays at the nearest end instead of freezing.
+  const [lx, ly] = projector.toScreen(-15, 3.5, -115);
+  const low = pointerFrequency(projector, curves, lx, ly, options);
+  assert.equal(low.hit, null);
+  assert.equal(low.f, 0);
+  const [hx, hy] = projector.toScreen(70, 3.5, -115);
+  assert.equal(pointerFrequency(projector, curves, hx, hy, options).f, 48);
+  // Far outside the scene in screen space: still a clamped value.
+  for (const [x, y] of [[0, 0], [899, 459], [0, 459], [899, 0]]) {
+    const f = pointerFrequency(projector, curves, x, y, options).f;
+    assert.ok(f >= 0 && f <= 48, String(f));
+  }
 });

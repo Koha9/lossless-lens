@@ -934,11 +934,12 @@ function sectionFrame() {
     return;
   }
   const px = pointer.x - found.rect.left, py = pointer.y - found.rect.top;
-  const hit = LensSection.nearestCurve(found.projector, sectionState.curves, px, py, SECTION_HIT_PX, sectionState.xMax);
+  // On a curve the section goes through the pointed point; elsewhere the middle layer plane is
+  // used. f is clamped to the axis range, so the section always follows the pointer.
+  const {f, hit} = LensSection.pointerFrequency(found.projector, sectionState.curves, px, py,
+    {floor: sectionState.floor, xMax: sectionState.xMax, hitPx: SECTION_HIT_PX});
   setSectionHover(hit ? sectionState.ids[hit.index] : null);
-  const f = LensSection.screenToFrequency(found.projector, px, py, {midLayer: (sectionState.count + 1) / 2,
-    floor: sectionState.floor, xSpan: sectionState.xMax, zSpan: -sectionState.floor, ySpan: sectionState.count});
-  if (f !== null && f >= 0 && f <= sectionState.xMax) showSection(f);
+  if (f !== null) showSection(f);
 }
 // Highlight the curve under the pointer through the shared legend highlight (R-3 / U-3).
 function setSectionHover(id) {

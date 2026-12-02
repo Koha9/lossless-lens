@@ -126,32 +126,63 @@ const LensSection = (() => {
     return best.quality > 1e-3 && Number.isFinite(best.f) ? best.f : null;
   }
 
+  // Distance from a pixel to a screen segment, and where on the segment (0..1) the closest point is.
   function segmentDistance(px, py, ax, ay, bx, by) {
     const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
     const t = length > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length)) : 0;
-    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    return {distance: Math.hypot(px - (ax + t * dx), py - (ay + t * dy)), t};
   }
   // Nearest curve to a pixel, measured to the projected polyline of each layer (layer i at
   // y = i + 1). curves entries are {frequencies, values} or null (hidden, not pickable).
   // Points above maxFrequency (outside the drawn axis range) are not pickable.
-  // Returns {index, distance} when the nearest curve is within maxDistance pixels, else null.
+  // Returns {index, distance, frequency} when the nearest curve is within maxDistance pixels, else
+  // null; frequency is that of the closest point on the curve.
   function nearestCurve(projector, curves, px, py, maxDistance, maxFrequency = Infinity) {
     let best = null;
     curves.forEach((curve, index) => {
       if (!curve) return;
       const {frequencies, values} = curve;
-      let previous = null;
+      let previous = null, previousFrequency = 0;
       for (let k = 0; k < frequencies.length && frequencies[k] <= maxFrequency; k++) {
         if (!Number.isFinite(values[k])) { previous = null; continue; }
         const point = projector.toScreen(frequencies[k], index + 1, values[k]);
-        const distance = previous ? segmentDistance(px, py, previous[0], previous[1], point[0], point[1]) : Math.hypot(px - point[0], py - point[1]);
-        if (distance <= maxDistance && (!best || distance < best.distance)) best = {index, distance};
+        const near = previous ? segmentDistance(px, py, previous[0], previous[1], point[0], point[1]) : {distance: Math.hypot(px - point[0], py - point[1]), t: 1};
+        if (near.distance <= maxDistance && (!best || near.distance < best.distance)) {
+          best = {index, distance: near.distance, frequency: previous ? previousFrequency + near.t * (frequencies[k] - previousFrequency) : frequencies[k]};
+        }
         previous = point;
+        previousFrequency = frequencies[k];
       }
     });
     return best;
   }
 
-  return {SECTION_THRESHOLD_DB, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve};
+  // Frequency on the vertical plane of one layer (y = layer) under the pointer, or null when that
+  // plane is seen nearly edge-on.
+  function frequencyOnLayer(projector, px, py, layer, {floor, xSpan = 1, zSpan = 1}) {
+    const s = [2 * px / projector.width - 1, 1 - 2 * py / projector.height];
+    const c = projector.ndc(0, layer, floor), a = projector.ndc(xSpan, layer, floor), b = projector.ndc(0, layer, floor + zSpan);
+    const ax = a[0] - c[0], ay = a[1] - c[1], bx = b[0] - c[0], by = b[1] - c[1];
+    const det = ax * by - ay * bx, norm = Math.hypot(ax, ay) * Math.hypot(bx, by);
+    if (!(norm > 0) || Math.abs(det) / norm <= 1e-3) return null;
+    return ((s[0] - c[0]) * by - (s[1] - c[1]) * bx) / det * xSpan;
+  }
+
+  // Section frequency for a pointer pixel. On a curve (within hitPx), f is solved on that curve's
+  // layer plane, so the section passes through the point under the pointer (the closest curve
+  // point is used if that plane is edge-on). Elsewhere f comes from the middle layer plane.
+  // f is clamped to [0, xMax] so the section keeps following outside the axis range.
+  // Returns {f, hit}; f is null only when no plane gives an answer.
+  function pointerFrequency(projector, curves, px, py, {floor, xMax, hitPx}) {
+    const count = curves.length;
+    const hit = nearestCurve(projector, curves, px, py, hitPx, xMax);
+    const spans = {floor, xSpan: xMax, zSpan: -floor, ySpan: count};
+    let f = hit ? frequencyOnLayer(projector, px, py, hit.index + 1, spans) ?? hit.frequency
+      : screenToFrequency(projector, px, py, {midLayer: (count + 1) / 2, ...spans});
+    if (f !== null) f = Math.min(xMax, Math.max(0, f));
+    return {f, hit};
+  }
+
+  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve};
 })();
 if (typeof module !== "undefined") module.exports = LensSection;
