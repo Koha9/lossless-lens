@@ -276,3 +276,17 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .section-delta.is-flat { color: var(--section-flat); }
 .section-delta.is-none { color: #4a5559; }
 .section-hint { font-size: 11px; }
+
+/* R-5: track information. Values are separated by thin dots and wrap on narrow screens. */
+.info-fields { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.info-field { white-space: nowrap; }
+.info-field:not(:last-child)::after { content: "·"; margin: 0 5px; color: #56636a; }
+.info-fields.is-unanalysed .info-field:first-child { color: var(--muted); }
+.focus-info {
+  display: flex; flex-direction: column; gap: 1px; margin: 4px -8px 0; padding: 4px 8px 4px 10px;
+  border-top: 1px solid var(--border); font-size: 11px; line-height: 1.5; color: #c6d0ca;
+  box-shadow: inset 3px 0 0 var(--focus-color, transparent);
+}
+.focus-info-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.focus-info.is-focused .focus-info-name { color: #e5ebe7; font-weight: 600; }
+.report-content .report-info { margin: 0 0 4px; font-size: 12px; line-height: 1.6; color: #c6d0ca; }

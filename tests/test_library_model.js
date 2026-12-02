@@ -231,3 +231,94 @@ test("highlight styles thicken one trace and fade the rest, or reset everything"
   }
   assert.deepEqual(highlightStyles([], "a", 1), {widths: [], opacities: []});
 });
+
+test("R-5 average bitrate is file size × 8 / duration in kbps, null when it cannot be computed", () => {
+  const {averageKbps, formatKbps} = require("../web/library-model.js");
+  assert.equal(averageKbps(3528000, 20), 1411.2);
+  assert.equal(averageKbps(0, 10), 0);
+  assert.equal(averageKbps("320000", "20"), 128);
+  for (const [size, seconds] of [[1000, 0], [1000, -1], [1000, null], [null, 10], [undefined, 10], [-1, 10], [1000, NaN], [1000, Infinity], ["", 10]]) {
+    assert.equal(averageKbps(size, seconds), null, `${size} / ${seconds}`);
+  }
+  assert.equal(formatKbps(1411.2), "1411 kbps");
+  assert.equal(formatKbps(127.6), "128 kbps");
+  assert.equal(formatKbps(0), "0 kbps");
+  assert.equal(formatKbps(null), "—");
+  assert.equal(formatKbps(NaN), "—");
+  assert.equal(formatKbps(averageKbps(1000, 0)), "—");
+});
+
+test("R-5 sizes, durations, sample rates, bit depths and channels format compactly", () => {
+  const {formatSize, formatDuration, formatSampleRate, formatBitDepth, channelLabel} = require("../web/library-model.js");
+  assert.equal(formatSize(512), "512 B");
+  assert.equal(formatSize(321536), "314 KB");
+  assert.equal(formatSize(3528044), "3.4 MB");
+  assert.equal(formatSize(1048576), "1.0 MB");
+  assert.equal(formatSize(3 * 1073741824), "3.00 GB");
+  for (const bad of [null, undefined, -1, NaN, ""]) assert.equal(formatSize(bad), "—");
+  assert.equal(formatDuration(20.0), "0:20");
+  assert.equal(formatDuration(59.6), "1:00");
+  assert.equal(formatDuration(3725), "62:05", "minutes keep counting past an hour, as before");
+  for (const bad of [null, undefined, -1, NaN]) assert.equal(formatDuration(bad), "—");
+  assert.equal(formatSampleRate(44100), "44.1 kHz");
+  assert.equal(formatSampleRate(96000), "96 kHz");
+  assert.equal(formatSampleRate(22050), "22.05 kHz");
+  for (const bad of [null, 0, NaN]) assert.equal(formatSampleRate(bad), "—");
+  assert.equal(formatBitDepth(16), "16 bit");
+  assert.equal(formatBitDepth(24), "24 bit");
+  for (const lossy of [null, undefined, 0, 16.5]) assert.equal(formatBitDepth(lossy), "—", "lossy sources have no bit depth");
+  assert.equal(channelLabel(1), "单声道");
+  assert.equal(channelLabel(2), "立体声");
+  assert.equal(channelLabel(6), "6 声道");
+  for (const bad of [null, 0, 2.5]) assert.equal(channelLabel(bad), "—");
+});
+
+test("R-5 codec labels combine container and codec without repeating either", () => {
+  const {codecLabel} = require("../web/library-model.js");
+  assert.equal(codecLabel({format: "FLAC", subtype: "PCM_16"}), "FLAC");
+  assert.equal(codecLabel({format: "WAV", subtype: "PCM_24"}), "WAV · PCM");
+  assert.equal(codecLabel({format: "WAV", subtype: "FLOAT"}), "WAV · PCM float");
+  assert.equal(codecLabel({format: "MP3", subtype: "MPEG_LAYER_III"}), "MP3");
+  assert.equal(codecLabel({format: "M4A", subtype: "AAC"}), "M4A · AAC");
+  assert.equal(codecLabel({format: "M4A", subtype: "ALAC"}), "M4A · ALAC");
+  assert.equal(codecLabel({format: "OGG", subtype: "VORBIS"}), "OGG · Vorbis");
+  assert.equal(codecLabel({format: "WMA", subtype: "WMAV2"}), "WMA");
+  assert.equal(codecLabel({format: "AAC", subtype: "未知编码"}), "AAC", "unknown codecs fall back to the format");
+  assert.equal(codecLabel({format: "", subtype: "OPUS"}), "Opus");
+  assert.equal(codecLabel({}), "—");
+  assert.equal(codecLabel(null), "—");
+});
+
+test("R-5 track info fields: analyzed tracks show everything, unanalyzed ones only the size", () => {
+  const {trackInfoFields} = require("../web/library-model.js");
+  const lossless = {sample_rate: 44100, channels: 2, frames: 882000, duration_sec: 20, format: "FLAC", subtype: "PCM_16", bit_depth: 16, decoder: "soundfile"};
+  assert.deepEqual(trackInfoFields(lossless, 2715000), {codec: "FLAC", sampleRate: "44.1 kHz", bitDepth: "16 bit", channels: "立体声",
+    duration: "0:20", bitrate: "1086 kbps", size: "2.6 MB"});
+  const lossy = {sample_rate: 44100, channels: 2, duration_sec: 20, format: "M4A", subtype: "AAC", bit_depth: null, decoder: "ffmpeg"};
+  assert.deepEqual(trackInfoFields(lossy, 485000), {codec: "M4A · AAC", sampleRate: "44.1 kHz", bitDepth: "—", channels: "立体声",
+    duration: "0:20", bitrate: "194 kbps", size: "474 KB"});
+  assert.equal(trackInfoFields({...lossless, duration_sec: 0}, 1000).bitrate, "—", "no bitrate without a duration");
+  assert.equal(trackInfoFields(lossless, undefined).bitrate, "—", "no bitrate without a size");
+  assert.deepEqual(trackInfoFields(undefined, 3528044), {codec: "—", sampleRate: "—", bitDepth: "—", channels: "—",
+    duration: "—", bitrate: "—", size: "3.4 MB"});
+});
+
+test("R-5 the summary table, details dialog and info bar use the shared formatter", () => {
+  const app = readFileSync(require.resolve("../web/app.js"), "utf8");
+  assert.match(app, /state\.infos\.set\(track\.id, data\.info\)/, "Analyze selected keeps info");
+  assert.match(app, /state\.infos\.set\(id, data\.info\)/, "Compare keeps info");
+  assert.equal((app.match(/trackInfoFields\(/g) || []).length, 2, "summary rows and the info line");
+  const html = readFileSync(require.resolve("../web/index.html"), "utf8");
+  for (const id of ["focus-info", "focus-info-name", "focus-info-fields", "report-info"]) assert.match(html, new RegExp(`id="${id}"`));
+});
+
+test("R-5 track information labels are localized", () => {
+  const {translate} = require("../web/i18n.js");
+  for (const source of ["编码", "采样率", "位深", "声道", "平均码率", "大小", "单声道", "立体声", "6 声道", "平均 1411 kbps",
+    "曲目信息", "编码 / 格式", "位深（有损格式无位深）", "平均码率 = 文件大小 × 8 / 时长", "文件大小", "分析状态", "文件大小 × 8 / 时长"]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("平均 128 kbps", "en"), "avg 128 kbps");
+  assert.equal(translate("6 声道", "en"), "6 channels");
+});

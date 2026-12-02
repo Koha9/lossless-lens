@@ -54,6 +54,77 @@ function highlightStyles(ids, highlightId, baseWidth, {factor = 2.2, dim = .22} 
   return {widths: ids.map((id) => active && id === highlightId ? baseWidth * factor : baseWidth),
     opacities: ids.map((id) => !active || id === highlightId ? 1 : dim)};
 }
+// R-5: track information. `info` is the analysis result's info block; sizes come from the scan.
+// Every formatter returns "—" for a missing or unusable value.
+const MISSING = "—";
+function finiteNumber(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+// Average file bitrate in kbps: size × 8 / duration (container, tags and artwork included).
+function averageKbps(sizeBytes, durationSec) {
+  const size = finiteNumber(sizeBytes);
+  const seconds = finiteNumber(durationSec);
+  return size === null || size < 0 || seconds === null || seconds <= 0 ? null : size * 8 / seconds / 1000;
+}
+function formatKbps(kbps) {
+  return Number.isFinite(kbps) && kbps >= 0 ? `${Math.round(kbps)} kbps` : MISSING;
+}
+function formatSize(bytes) {
+  const size = finiteNumber(bytes);
+  if (size === null || size < 0) return MISSING;
+  if (size < 1024) return `${Math.round(size)} B`;
+  if (size < 1048576) return `${Math.round(size / 1024)} KB`;
+  if (size < 1073741824) return `${(size / 1048576).toFixed(1)} MB`;
+  return `${(size / 1073741824).toFixed(2)} GB`;
+}
+// m:ss, as the summary table has always shown it (minutes keep counting past an hour).
+function formatDuration(seconds) {
+  const value = finiteNumber(seconds);
+  if (value === null || value < 0) return MISSING;
+  const total = Math.round(value);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+// Lossy sources carry no bit depth (null), so they show "—".
+function formatBitDepth(bits) {
+  return Number.isInteger(bits) && bits > 0 ? `${bits} bit` : MISSING;
+}
+function formatSampleRate(hz) {
+  const value = finiteNumber(hz);
+  return value !== null && value > 0 ? `${Number((value / 1000).toFixed(3))} kHz` : MISSING;
+}
+// Chinese source labels; the interface translates them.
+function channelLabel(channels) {
+  if (!Number.isInteger(channels) || channels < 1) return MISSING;
+  return channels === 1 ? "单声道" : channels === 2 ? "立体声" : `${channels} 声道`;
+}
+const CODEC_NAMES = {MPEG_LAYER_III: "MP3", MPEG_LAYER_II: "MP2", MPEG_LAYER_I: "MP1", MP3: "MP3", MP2: "MP2",
+  VORBIS: "Vorbis", OPUS: "Opus", WMAV1: "WMA", WMAV2: "WMA", WMAPRO: "WMA Pro", WMALOSSLESS: "WMA Lossless",
+  WAVPACK: "WavPack", AAC: "AAC", ALAC: "ALAC", FLAC: "FLAC", APE: "APE", ALAW: "A-law", ULAW: "μ-law",
+  FLOAT: "PCM float", DOUBLE: "PCM float"};
+// Container format plus codec, e.g. "FLAC", "WAV · PCM", "M4A · AAC", "MP3". The codec is left out
+// when it repeats the format, for PCM inside FLAC (libsndfile reports FLAC as PCM_n) and when the
+// codec is unknown (the backend's "未知编码" or any non-identifier text).
+function codecLabel(info) {
+  if (!info) return MISSING;
+  const format = String(info.format ?? "").trim().toUpperCase();
+  const subtype = String(info.subtype ?? "").trim().toUpperCase();
+  let codec = CODEC_NAMES[subtype];
+  if (!codec && /^PCM(_|$)/.test(subtype)) codec = /^PCM_F/.test(subtype) ? "PCM float" : "PCM";
+  if (!codec && /^[A-Z0-9_]+$/.test(subtype)) codec = subtype;
+  if (!format) return codec || MISSING;
+  if (!codec || codec.toUpperCase() === format || (format === "FLAC" && codec === "PCM")) return format;
+  return `${format} · ${codec}`;
+}
+// All display values for one track. Without `info` (not analyzed) only the size is known.
+function trackInfoFields(info, sizeBytes) {
+  const size = formatSize(sizeBytes);
+  if (!info) return {codec: MISSING, sampleRate: MISSING, bitDepth: MISSING, channels: MISSING, duration: MISSING, bitrate: MISSING, size};
+  return {codec: codecLabel(info), sampleRate: formatSampleRate(info.sample_rate), bitDepth: formatBitDepth(info.bit_depth),
+    channels: channelLabel(info.channels), duration: formatDuration(info.duration_sec),
+    bitrate: formatKbps(averageKbps(sizeBytes, info.duration_sec)), size};
+}
 function meetsSuspiciousThreshold(result, threshold) {
   return ["clear", "suspicious"].includes(result.status) && Number.isFinite(result.score) && result.score >= threshold;
 }
@@ -73,4 +144,5 @@ function summarizeResults(results) {
   return {status, score: worst?.score ?? null,
     label: `已分析 ${completed.length}/${results.length}${suspicious ? ` · 可疑 ${suspicious}` : ""}${worst ? ` · 最高 ${worst.score}` : ""}${failures ? ` · 失败 ${failures}` : ""}${pending ? " · 分析中" : ""}`};
 }
-if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, folderKeysFor, trackMatchesQuery, applyChartClick, highlightStyles, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults};
+if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, folderKeysFor, trackMatchesQuery, applyChartClick, highlightStyles, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults,
+  averageKbps, formatKbps, formatSize, formatDuration, formatBitDepth, formatSampleRate, channelLabel, codecLabel, trackInfoFields};
