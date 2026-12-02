@@ -194,3 +194,40 @@ test("plain and ctrl clicks toggle only the clicked track and move the anchor", 
   assert.equal(applyTrackClick(rows, selected, "c1", "a1", false, false), "a1");
   assert.deepEqual(selected, new Set(["c1"]));
 });
+
+// R-3 / U-3: chart and legend linking.
+const {folderKeysFor, trackMatchesQuery, applyChartClick, highlightStyles} = require("../web/library-model.js");
+
+test("folder keys list every ancestor folder of a track, outermost first", () => {
+  assert.deepEqual(folderKeysFor("Album B/Disc 1/04 Track.flac"), ["/Album B", "/Album B/Disc 1"]);
+  assert.deepEqual(folderKeysFor("Album A\\Sub\\01.flac"), ["/Album A", "/Album A/Sub"], "Windows separators");
+  assert.deepEqual(folderKeysFor("root.flac"), [], "a track in the scanned root has no folder");
+});
+
+test("search matching ignores case and surrounding spaces", () => {
+  const track = {relative_path: "Album B/Disc 1/04 Upscaled.flac"};
+  assert.equal(trackMatchesQuery(track, "  disc 1 "), true);
+  assert.equal(trackMatchesQuery(track, ""), true);
+  assert.equal(trackMatchesQuery(track, "album a"), false);
+});
+
+test("plain chart clicks never change the selection; Ctrl, Cmd or Shift clicks toggle one track", () => {
+  const selected = new Set(["a"]);
+  assert.equal(applyChartClick(selected, "b"), false);
+  assert.equal(applyChartClick(selected, "a", {ctrlKey: false, shiftKey: false}), false);
+  assert.deepEqual(selected, new Set(["a"]), "plain click leaves state.selected unchanged");
+  assert.equal(applyChartClick(selected, "b", {ctrlKey: true}), true);
+  assert.deepEqual(selected, new Set(["a", "b"]));
+  assert.equal(applyChartClick(selected, "a", {shiftKey: true}), true);
+  assert.deepEqual(selected, new Set(["b"]));
+  assert.equal(applyChartClick(selected, "b", {metaKey: true}), true);
+  assert.deepEqual(selected, new Set());
+});
+
+test("highlight styles thicken one trace and fade the rest, or reset everything", () => {
+  assert.deepEqual(highlightStyles(["a", "b", "c"], "b", 2), {widths: [2, 4.4, 2], opacities: [.22, 1, .22]});
+  for (const none of [null, undefined, "gone"]) {
+    assert.deepEqual(highlightStyles(["a", "b"], none, 3), {widths: [3, 3], opacities: [1, 1]});
+  }
+  assert.deepEqual(highlightStyles([], "a", 1), {widths: [], opacities: []});
+});

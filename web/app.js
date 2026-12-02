@@ -21,6 +21,9 @@ state.analyzing = false;
 state.libraryView = "tree";
 state.expandedFolders = new Set();
 state.selectionAnchor = null;
+state.focusId = null; // R-3: track focused from a chart or the legend.
+state.hiddenIds = new Set(); // U-3: tracks whose spectrum curve is hidden from the legend.
+state.highlightId = null; // U-3: track highlighted while hovering its legend item.
 let folderBadges = [];
 let pendingShiftClick = false;
 try { if (localStorage.getItem("flac-library-view") === "list") state.libraryView = "list"; } catch { /* Storage can be disabled. */ }
@@ -51,11 +54,6 @@ function escapePlotText(text) {
 function shortName(name, size = 40) {
   const stem = name.replace(/\.(flac|wav|wave|aiff?|aifc|mp[23]|m4[ab]|aac|og[ag]|opus|wma|ape|wv|caf)$/i, "");
   return stem.length > size ? `${stem.slice(0, size - 1)}…` : stem;
-}
-// Names such as "01 Title" already carry a number, so only unnumbered names get the display index.
-function numberedName(name, index, size, separator = " · ") {
-  const label = shortName(name, size);
-  return /^\d/.test(label) ? label : `${String(index + 1).padStart(2, "0")}${separator}${label}`;
 }
 function duration(seconds) {
   const total = Math.round(seconds);
@@ -282,6 +280,7 @@ async function executeTransfer() {
       state.data.delete(id);
       state.pending.delete(id);
       state.activeIds.delete(id);
+      if (state.focusId === id) state.focusId = null;
     }
     state.tracks = state.tracks.filter((track) => !moved.has(track.id));
     state.displayed = state.displayed.filter((track) => !moved.has(track.id));
@@ -341,6 +340,10 @@ function trackRow(track, compact = false) {
   const row = element("div", compact ? "track-row compact-track" : "track-row");
   row.dataset.trackId = track.id;
   row.title = track.relative_path;
+  if (track.id === state.focusId) {
+    row.classList.add("is-focused");
+    row.style.setProperty("--focus-color", trackColor(track.id));
+  }
   const label = element("label", "track-selection");
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
@@ -405,7 +408,7 @@ function makeTree(tracks) {
 }
 function renderLibrary() {
   const query = $("search").value.trim().toLocaleLowerCase();
-  const tracks = state.tracks.filter((t) => t.relative_path.toLocaleLowerCase().includes(query));
+  const tracks = state.tracks.filter((t) => trackMatchesQuery(t, query));
   const allFolders = new Map();
   function collect(node) { allFolders.set(node.key, node); for (const child of node.folders.values()) collect(child); }
   collect(makeTree(state.tracks));
@@ -484,6 +487,9 @@ async function scan() {
     state.tracks = result.tracks;
     state.folder = result.folder;
     state.selected = new Set();
+    state.focusId = null;
+    state.hiddenIds.clear();
+    state.highlightId = null;
     state.expandedFolders.clear();
     state.data.clear();
     state.errors.clear();
@@ -579,6 +585,8 @@ async function compare() {
       }
     });
     state.displayed = results.filter(Boolean);
+    state.hiddenIds.clear();
+    state.highlightId = null;
     state.cameraRevision++;
     // Only retain the active selection in the browser; the server has an LRU.
     for (const id of state.data.keys()) if (!state.selected.has(id)) state.data.delete(id);
@@ -627,13 +635,39 @@ function renderLegendAndSummary() {
   $("legend").replaceChildren();
   $("summary-body").replaceChildren();
   state.displayed.forEach((d, i) => {
+    const hidden = state.hiddenIds.has(d.id);
     const item = element("div", "legend-item");
+    item.dataset.trackId = d.id;
+    item.style.setProperty("--track-color", palette[i]);
+    item.classList.toggle("is-hidden", hidden);
+    item.classList.toggle("is-focused", d.id === state.focusId);
+    item.classList.toggle("is-highlighted", d.id === state.highlightId);
+    // The color swatch identifies the track and doubles as the show/hide switch for its curve.
+    const toggle = element("button", "legend-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-pressed", String(!hidden));
+    LensI18n.attribute(toggle, "title", hidden ? "在频谱图中显示这条曲线" : "在频谱图中隐藏这条曲线");
+    LensI18n.attribute(toggle, "aria-label", `${hidden ? "显示曲线" : "隐藏曲线"}：${d.name}`);
+    toggle.append(element("span", "swatch"));
+    toggle.addEventListener("click", () => toggleTrackCurve(d.id));
+    const label = element("button", "legend-label");
+    label.type = "button";
+    // 3D layer numbers are shown apart from the file name, which may carry its own number.
+    if (state.mode === "3d") {
+      const layer = element("span", "legend-layer", String(i + 1));
+      LensI18n.attribute(layer, "title", `曲目层 ${i + 1}`);
+      label.append(layer);
+    }
+    label.append(element("span", "legend-name", shortName(d.name, 60)));
+    LensI18n.attribute(label, "title", `${d.name} · 单击在文件列表中定位；Ctrl / Shift + 单击切换勾选`);
+    label.addEventListener("mousedown", (event) => { if (event.shiftKey) event.preventDefault(); });
+    label.addEventListener("click", (event) => chartTrackClick(d.id, event));
+    item.addEventListener("mouseenter", () => highlightTrack(d.id));
+    item.addEventListener("mouseleave", () => highlightTrack(null));
+    item.append(toggle, label);
+    $("legend").append(item);
     const swatch = element("span", "swatch");
     swatch.style.background = palette[i];
-    const label = element("span", "", numberedName(d.name, i, 60, "  "));
-    item.title = d.name;
-    item.append(swatch, label);
-    $("legend").append(item);
     const row = document.createElement("tr");
     const name = element("td", "", shortName(d.name, 48));
     name.prepend(swatch.cloneNode());
@@ -649,7 +683,8 @@ async function drawSpectrum(context) {
   const r = context.ranges;
   const is3d = context.mode === "3d";
   const traces = context.data.map((d, i) => {
-    const basic = {name: escapePlotText(shortName(d.name, 65)), x: d.spectrum.frequency_khz, line: {color: palette[i], width: is3d ? 3 : 1.5}, mode: "lines", connectgaps: false};
+    const basic = {name: escapePlotText(shortName(d.name, 65)), meta: d.id, x: d.spectrum.frequency_khz, line: {color: palette[i], width: spectrumLineWidth(is3d)}, mode: "lines", connectgaps: false,
+      visible: state.hiddenIds.has(d.id) ? "legendonly" : true};
     if (is3d) return {...basic, type: "scatter3d", y: d.spectrum.frequency_khz.map(() => i + 1), z: d.spectrum.relative_db, hovertemplate: "%{x:.3f} kHz<br>%{z:.1f} dB<extra>%{fullData.name}</extra>"};
     return {...basic, type: "scatter", y: d.spectrum.relative_db, hovertemplate: "%{x:.3f} kHz<br>%{y:.1f} dB<extra>%{fullData.name}</extra>"};
   });
@@ -665,6 +700,8 @@ async function drawSpectrum(context) {
   }
   $("spectrum-plot").style.height = is3d ? "460px" : "350px";
   await Plotly.react("spectrum-plot", traces, layout, plotConfig);
+  bindChartClicks("spectrum-plot");
+  if (state.highlightId) applySpectrumHighlight();
 }
 // Peak aggregation for 3D, with no interpolation across missing buckets.
 function reduceHeatmap(d, maxRows = 129, maxColumns = 128) {
@@ -714,7 +751,7 @@ async function drawSpectrogram(context) {
     const times = s.time_sec.map((v) => r.relativeTime ? v / d.info.duration_sec * 100 : v);
     const name = escapePlotText(shortName(d.name, 60));
     if (is3d) {
-      traces.push({type: "surface", name, x: times, y: s.frequency_khz,
+      traces.push({type: "surface", name, meta: d.id, x: times, y: s.frequency_khz,
         z: s.relative_db.map((row) => row.map((v) => v === null ? null : i + 1)), surfacecolor: s.relative_db,
         colorscale, cmin: r.floor, cmax: 0, showscale: i === 0, colorbar,
         opacity: context.opacity, connectgaps: false,
@@ -728,8 +765,8 @@ async function drawSpectrogram(context) {
       const x0 = column * (width + xGap), y1 = 1 - row * (height + yGap);
       layout[`xaxis${suffix}`] = {...axis(timeTitle, [0, r.time]), domain: [x0, x0 + width], anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
       layout[`yaxis${suffix}`] = {...axis("Frequency (kHz)", [0, r.frequency]), domain: [y1 - height, y1], anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
-      layout.annotations.push({text: escapePlotText(numberedName(d.name, i, mobile ? 36 : 32)), x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
-      traces.push({type: "heatmap", name, x: times, y: s.frequency_khz, z: s.relative_db,
+      layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
+      traces.push({type: "heatmap", name, meta: d.id, x: times, y: s.frequency_khz, z: s.relative_db,
         xaxis: `x${suffix}`, yaxis: `y${suffix}`, coloraxis: "coloraxis", zsmooth: false, connectgaps: false, hoverongaps: false,
         hovertemplate: `%{x:.2f} ${r.relativeTime ? "%" : "s"}<br>%{y:.2f} kHz<br>%{z:.0f} dB<extra>${name}</extra>`});
     }
@@ -737,6 +774,82 @@ async function drawSpectrogram(context) {
   $("spectrogram-plot").style.height = `${is3d ? 570 : rows * 250 + 70}px`;
   setText($("spectrogram-caption"), is3d ? "Frequency — Time · 高度代表曲目层，颜色代表相对功率" : "Frequency — Time · 相同频率、时间范围与色阶");
   await Plotly.react("spectrogram-plot", traces, layout, plotConfig);
+  bindChartClicks("spectrogram-plot");
+}
+// R-3: chart clicks focus a track. Plotly.purge drops gd.on listeners, so the flag is reset there.
+const chartModifiers = {ctrlKey: false, metaKey: false, shiftKey: false};
+function bindChartClicks(id) {
+  const plot = $(id);
+  if (plot.lensClickBound) return;
+  plot.lensClickBound = true;
+  plot.on("plotly_click", (event) => {
+    const point = event?.points?.[0];
+    if (!point) return;
+    const trackId = point.data?.meta ?? state.displayed[point.curveNumber]?.id;
+    // 3D clicks carry no DOM event, so fall back to the modifiers of the last pointer press.
+    chartTrackClick(trackId, event.event || chartModifiers);
+  });
+}
+for (const id of ["spectrum-plot", "spectrogram-plot"]) {
+  $(id).addEventListener("pointerdown", (event) => {
+    for (const key of Object.keys(chartModifiers)) chartModifiers[key] = event[key];
+  }, true);
+}
+function trackColor(id) {
+  const index = state.displayed.findIndex((d) => d.id === id);
+  return index >= 0 ? palette[index] : "var(--accent)";
+}
+// Click on a chart curve or legend item: always focus; Ctrl/Cmd/Shift also toggles the selection.
+function chartTrackClick(id, modifiers) {
+  if (!state.tracks.some((track) => track.id === id)) return;
+  const toggled = !state.busy && applyChartClick(state.selected, id, modifiers);
+  focusTrack(id);
+  if (toggled) updateSelection();
+}
+function focusTrack(id) {
+  const track = state.tracks.find((item) => item.id === id);
+  if (!track) return;
+  state.focusId = id;
+  for (const key of folderKeysFor(track.relative_path)) state.expandedFolders.add(key);
+  renderLibrary();
+  for (const item of $("legend").querySelectorAll(".legend-item")) item.classList.toggle("is-focused", item.dataset.trackId === id);
+  const row = $("track-list").querySelector(`.track-row[data-track-id="${CSS.escape(id)}"]`);
+  if (row) row.scrollIntoView({block: "nearest", inline: "nearest"});
+  reportHiddenFocus();
+}
+let focusHint = null;
+function reportHiddenFocus() {
+  const track = state.tracks.find((item) => item.id === state.focusId);
+  if (track && !trackMatchesQuery(track, $("search").value)) {
+    focusHint = `焦点曲目「${track.name}」被搜索过滤，清空搜索后可在列表中看到。`;
+    message(focusHint);
+  } else if (focusHint) {
+    // Drop the hint once the focused track is listed again, unless another message replaced it.
+    if ($("status").firstChild?.lensSource === focusHint) message("");
+    focusHint = null;
+  }
+}
+// U-3: legend switch hides or shows one spectrum curve; the spectrogram is unchanged.
+function toggleTrackCurve(id) {
+  if (state.hiddenIds.has(id)) state.hiddenIds.delete(id);
+  else state.hiddenIds.add(id);
+  scheduleRender().catch(renderError);
+}
+function spectrumLineWidth(is3d) { return is3d ? 3 : 1.5; }
+// Reusable highlight: emphasises one track in the legend and on the 2D/3D spectrum
+// (thicker line, other lines faded). highlightTrack(null) restores everything.
+function highlightTrack(id) {
+  if (state.highlightId === (id ?? null)) return;
+  state.highlightId = id ?? null;
+  for (const item of $("legend").querySelectorAll(".legend-item")) item.classList.toggle("is-highlighted", item.dataset.trackId === state.highlightId);
+  applySpectrumHighlight();
+}
+function applySpectrumHighlight() {
+  const plot = $("spectrum-plot");
+  if (!plot.data?.length) return;
+  const ids = plot.data.map((trace) => trace.meta);
+  const {widths, opacities} = highlightStyles(ids, state.highlightId, spectrumLineWidth(state.mode === "3d"));
+  Plotly.restyle(plot, {"line.width": widths, opacity: opacities}).catch(() => {});
 }
 async function scheduleRender() {
   renderPending = true;
@@ -755,8 +868,10 @@ async function scheduleRender() {
         await drawSpectrum(context);
         await drawSpectrogram(context);
       } else {
-        Plotly.purge("spectrum-plot");
-        Plotly.purge("spectrogram-plot");
+        for (const id of ["spectrum-plot", "spectrogram-plot"]) {
+          Plotly.purge(id);
+          $(id).lensClickBound = false;
+        }
       }
     }
   }).finally(() => { renderPromise = null; });
@@ -793,7 +908,10 @@ $("interface-language").addEventListener("change", () => {
   scheduleRender().catch(renderError);
 });
 $("scan-form").addEventListener("submit", (event) => { event.preventDefault(); scan(); });
-$("search").addEventListener("input", renderLibrary);
+$("search").addEventListener("input", () => {
+  renderLibrary();
+  reportHiddenFocus();
+});
 $("view-tree").addEventListener("click", () => setLibraryView("tree"));
 $("view-list").addEventListener("click", () => setLibraryView("list"));
 $("expand-folders").addEventListener("click", () => {

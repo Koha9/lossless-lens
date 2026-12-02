@@ -64,3 +64,16 @@ test("scope confirmation, lifecycle counts and recovery paths localize in both l
     assert.equal(translate(source, "zh-CN"), source);
   }
 });
+
+test("chart focus and legend controls are localized", () => {
+  for (const source of [
+    "在频谱图中显示这条曲线", "在频谱图中隐藏这条曲线", "曲目层 3",
+    "显示曲线：01 Intro.flac", "隐藏曲线：01 Intro.flac",
+    "01 Intro.flac · 单击在文件列表中定位；Ctrl / Shift + 单击切换勾选",
+    "焦点曲目「05 Lowpass 16k.flac」被搜索过滤，清空搜索后可在列表中看到。"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("隐藏曲线：$1 专辑.flac", "en"), "Hide curve: $1 专辑.flac", "file names stay verbatim");
+});
