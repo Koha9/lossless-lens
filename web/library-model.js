@@ -31,6 +31,29 @@ function applyTrackClick(rows, selected, anchorId, targetId, checked, shift) {
   toggleSelection(range || [targetId], selected, checked);
   return range ? anchorId : targetId;
 }
+// Folder keys ("/A", "/A/B") that contain a track, matching the tree keys built in app.js.
+function folderKeysFor(relativePath) {
+  const parts = String(relativePath).split(/[\\/]/).slice(0, -1);
+  return parts.map((_, i) => `/${parts.slice(0, i + 1).join("/")}`);
+}
+// The library search: case-insensitive substring match on the relative path.
+function trackMatchesQuery(track, query) {
+  return track.relative_path.toLocaleLowerCase().includes(String(query).trim().toLocaleLowerCase());
+}
+// A click on a chart curve or legend item always focuses the track. Only Ctrl (Cmd) or Shift
+// toggles its selection; a plain click leaves `selected` untouched. Returns whether it toggled.
+function applyChartClick(selected, id, modifiers = {}) {
+  const toggle = Boolean(modifiers.ctrlKey || modifiers.metaKey || modifiers.shiftKey);
+  if (toggle) toggleSelection([id], selected, !selected.has(id));
+  return toggle;
+}
+// Per-trace line widths and opacities for hover highlighting: the highlighted track is thicker,
+// the others fade. With no (or an unknown) highlight every trace keeps its base style.
+function highlightStyles(ids, highlightId, baseWidth, {factor = 2.2, dim = .22} = {}) {
+  const active = highlightId != null && ids.includes(highlightId);
+  return {widths: ids.map((id) => active && id === highlightId ? baseWidth * factor : baseWidth),
+    opacities: ids.map((id) => !active || id === highlightId ? 1 : dim)};
+}
 function meetsSuspiciousThreshold(result, threshold) {
   return ["clear", "suspicious"].includes(result.status) && Number.isFinite(result.score) && result.score >= threshold;
 }
@@ -50,4 +73,4 @@ function summarizeResults(results) {
   return {status, score: worst?.score ?? null,
     label: `已分析 ${completed.length}/${results.length}${suspicious ? ` · 可疑 ${suspicious}` : ""}${worst ? ` · 最高 ${worst.score}` : ""}${failures ? ` · 失败 ${failures}` : ""}${pending ? " · 分析中" : ""}`};
 }
-if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults};
+if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, folderKeysFor, trackMatchesQuery, applyChartClick, highlightStyles, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults};
