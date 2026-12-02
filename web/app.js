@@ -24,6 +24,8 @@ state.selectionAnchor = null;
 state.focusId = null; // R-3: track focused from a chart or the legend.
 state.hiddenIds = new Set(); // U-3: tracks whose spectrum curve is hidden from the legend.
 state.highlightId = null; // U-3: track highlighted while hovering its legend item.
+state.infos = new Map(); // R-5: analysis `info` per track id, kept by both Analyze selected and Compare.
+state.lastClickedId = null; // R-5: last track clicked in the list; the info bar falls back to it.
 let folderBadges = [];
 let pendingShiftClick = false;
 try { if (localStorage.getItem("flac-library-view") === "list") state.libraryView = "list"; } catch { /* Storage can be disabled. */ }
@@ -54,14 +56,6 @@ function escapePlotText(text) {
 function shortName(name, size = 40) {
   const stem = name.replace(/\.(flac|wav|wave|aiff?|aifc|mp[23]|m4[ab]|aac|og[ag]|opus|wma|ape|wv|caf)$/i, "");
   return stem.length > size ? `${stem.slice(0, size - 1)}…` : stem;
-}
-function duration(seconds) {
-  const total = Math.round(seconds);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
-function audioDetails(info) {
-  const codecs = {MPEG_LAYER_III: "MP3", MPEG_LAYER_II: "MP2", VORBIS: "Vorbis", OPUS: "Opus", WMAV1: "WMA", WMAV2: "WMA", WAVPACK: "WavPack"};
-  return `${info.sample_rate / 1000} kHz / ${info.bit_depth ? `${info.bit_depth} bit` : (codecs[info.subtype] || t(info.subtype))}`;
 }
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -133,6 +127,7 @@ function setBusy(value) {
   renderLibrary();
 }
 function updateSelection() {
+  renderFocusInfo();
   $("clear-selection").disabled = state.busy || !state.selected.size;
   $("invert-selection").disabled = state.busy || !state.tracks.length;
   const matches = suspiciousTracks();
@@ -276,11 +271,13 @@ async function executeTransfer() {
     for (const id of moved) {
       state.selected.delete(id);
       state.reports.delete(id);
+      state.infos.delete(id);
       state.errors.delete(id);
       state.data.delete(id);
       state.pending.delete(id);
       state.activeIds.delete(id);
       if (state.focusId === id) state.focusId = null;
+      if (state.lastClickedId === id) state.lastClickedId = null;
     }
     state.tracks = state.tracks.filter((track) => !moved.has(track.id));
     state.displayed = state.displayed.filter((track) => !moved.has(track.id));
@@ -330,11 +327,43 @@ function showReport(track) {
   const report = state.reports.get(track.id);
   setText($("report-title"), track.name);
   setText($("report-path"), track.relative_path);
+  renderInfoFields($("report-info"), track);
   setText($("report-verdict"), resultLabel(reportFor(track.id)));
   $("report-reasons").replaceChildren();
   const reasons = state.errors.has(track.id) ? [state.errors.get(track.id)] : (report?.reasons || ["勾选此文件，点击「分析所选」。"]);
   for (const reason of reasons) $("report-reasons").append(element("li", "", reason));
   $("report-dialog").showModal();
+}
+// R-5: one compact line of track information. Analyzed tracks show every field; others show
+// their analysis status and the file size from the scan.
+const INFO_FIELDS = [["codec", "编码 / 格式"], ["sampleRate", "采样率"], ["bitDepth", "位深（有损格式无位深）"], ["channels", "声道"],
+  ["duration", "时长"], ["bitrate", "平均码率 = 文件大小 × 8 / 时长"], ["size", "文件大小"]];
+function renderInfoFields(node, track) {
+  node.replaceChildren();
+  const info = state.infos.get(track.id);
+  const fields = trackInfoFields(info, track.size_bytes);
+  const items = info ? INFO_FIELDS.map(([key, title]) => [key === "bitrate" && fields.bitrate !== "—" ? `平均 ${fields.bitrate}` : fields[key], title])
+    : [[resultLabel({status: reportFor(track.id).status}), "分析状态"], [fields.size, "文件大小"]];
+  for (const [value, title] of items) {
+    const item = element("span", "info-field", value);
+    LensI18n.attribute(item, "title", title);
+    node.append(item);
+  }
+  node.classList.toggle("is-unanalysed", !info);
+}
+// The info bar under the file list follows the focused track (R-3), else the last clicked one.
+function renderFocusInfo() {
+  const bar = $("focus-info");
+  const track = state.tracks.find((item) => item.id === state.focusId)
+    || state.tracks.find((item) => item.id === state.lastClickedId);
+  bar.hidden = !track;
+  if (!track) return;
+  const focused = track.id === state.focusId;
+  bar.classList.toggle("is-focused", focused);
+  bar.style.setProperty("--focus-color", focused ? trackColor(track.id) : "transparent");
+  setText($("focus-info-name"), track.name);
+  $("focus-info-name").title = track.relative_path;
+  renderInfoFields($("focus-info-fields"), track);
 }
 function trackRow(track, compact = false) {
   const row = element("div", compact ? "track-row compact-track" : "track-row");
@@ -359,6 +388,7 @@ function trackRow(track, compact = false) {
   checkbox.addEventListener("change", () => {
     const shift = pendingShiftClick;
     pendingShiftClick = false;
+    state.lastClickedId = track.id;
     state.selectionAnchor = applyTrackClick(shift ? visibleLibraryRows() : [], state.selected,
       state.selectionAnchor, track.id, checkbox.checked, shift);
     if (shift) renderLibrary();
@@ -381,7 +411,7 @@ function trackRow(track, compact = false) {
   const details = element("button", "evidence-button", "详情");
   details.type = "button";
   LensI18n.attribute(details, "aria-label", `分析详情：${track.relative_path}`);
-  details.addEventListener("click", () => showReport(track));
+  details.addEventListener("click", () => { state.lastClickedId = track.id; renderFocusInfo(); showReport(track); });
   row.append(label, details);
   return row;
 }
@@ -488,12 +518,14 @@ async function scan() {
     state.folder = result.folder;
     state.selected = new Set();
     state.focusId = null;
+    state.lastClickedId = null;
     state.hiddenIds.clear();
     state.highlightId = null;
     state.expandedFolders.clear();
     state.data.clear();
     state.errors.clear();
     state.reports.clear();
+    state.infos.clear();
     $("analysis-progress").hidden = true;
     state.displayed = [];
     $("folder").value = result.folder;
@@ -536,9 +568,11 @@ async function analyzeSelected() {
     try {
       const data = await api(`/api/tracks/${track.id}/analysis`);
       state.reports.set(track.id, data.forensics);
+      state.infos.set(track.id, data.info);
       state.errors.delete(track.id);
     } catch (error) {
       state.reports.delete(track.id);
+      state.infos.delete(track.id);
       state.errors.set(track.id, error.message);
       throw error;
     } finally { state.pending.delete(track.id); }
@@ -572,11 +606,13 @@ async function compare() {
         const data = await api(`/api/tracks/${id}`);
         state.data.set(id, data);
         state.reports.set(id, data.forensics);
+        state.infos.set(id, data.info);
         state.errors.delete(id);
         results[i] = data;
       } catch (error) {
         state.errors.set(id, error.message);
         state.reports.delete(id);
+        state.infos.delete(id);
         state.data.delete(id);
       } finally {
         completed++;
@@ -674,8 +710,9 @@ function renderLegendAndSummary() {
     const name = element("td", "", shortName(d.name, 48));
     name.prepend(swatch.cloneNode());
     name.title = d.name;
-    row.append(name, element("td", "", audioDetails(d.info)),
-      element("td", "", duration(d.info.duration_sec)),
+    const info = trackInfoFields(d.info, state.tracks.find((track) => track.id === d.id)?.size_bytes);
+    row.append(name, ...[info.codec, info.sampleRate, info.bitDepth, info.channels, info.duration, info.bitrate, info.size]
+      .map((value) => element("td", "", value)),
       element("td", "", d.summary.silent ? "静音" : `${(d.summary.edge_99_hz / 1000).toFixed(2)} kHz`),
       element("td", "", d.summary.cutoff_hz ? `${(d.summary.cutoff_hz / 1000).toFixed(2)} kHz` : "未检测到"));
     $("summary-body").append(row);
