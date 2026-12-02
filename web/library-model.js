@@ -13,6 +13,24 @@ function clearSelection(selected) {
 function invertSelection(ids, selected) {
   for (const id of ids) { if (selected.has(id)) selected.delete(id); else selected.add(id); }
 }
+// Shift+click range over the visible rows (search and folder collapse applied), tracks only.
+// rows: [{kind: "track" | "folder", id}] in display order. Returns null when the anchor or
+// target is missing from the visible tracks, so the caller treats the click as a plain click.
+function shiftRangeIds(rows, anchorId, targetId) {
+  const ids = rows.filter((row) => row.kind === "track").map((row) => row.id);
+  const from = anchorId == null ? -1 : ids.indexOf(anchorId);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0) return null;
+  return ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+// Applies a track click to `selected` and returns the new anchor. A plain (or Ctrl) click sets
+// only the target to `checked` and makes it the anchor; Shift+click sets the whole visible range
+// to `checked` and keeps the anchor, or acts as a plain click when the anchor is not visible.
+function applyTrackClick(rows, selected, anchorId, targetId, checked, shift) {
+  const range = shift ? shiftRangeIds(rows, anchorId, targetId) : null;
+  toggleSelection(range || [targetId], selected, checked);
+  return range ? anchorId : targetId;
+}
 function meetsSuspiciousThreshold(result, threshold) {
   return ["clear", "suspicious"].includes(result.status) && Number.isFinite(result.score) && result.score >= threshold;
 }
@@ -32,4 +50,4 @@ function summarizeResults(results) {
   return {status, score: worst?.score ?? null,
     label: `已分析 ${completed.length}/${results.length}${suspicious ? ` · 可疑 ${suspicious}` : ""}${worst ? ` · 最高 ${worst.score}` : ""}${failures ? ` · 失败 ${failures}` : ""}${pending ? " · 分析中" : ""}`};
 }
-if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults};
+if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults};
