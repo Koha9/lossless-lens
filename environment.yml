@@ -1,4 +1,4 @@
-name: flac-forensics
+name: lossless-lens
 channels:
   - conda-forge
   - nodefaults

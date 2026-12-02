@@ -65,7 +65,7 @@ Web 筛查综合高频截止、位深补零和高采样率低带宽特征，输�
 
 CLI 的文件夹扫描以 FLAC 为目标；Web 的多格式扩展不改变命令行入口。
 
-本文用 `<env>` 表示项目 Conda 环境目录：用 `conda env create -f environment.yml` 创建（可加 `-n <名称>` 自定名称，如 `-n lossless-lens`），`conda env list` 可查看路径。命令直接调用 `<env>\python.exe`，无需激活环境；本仓库开发机为 `K:\DevEnv\conda\envs\lossless-lens\python.exe`（见 [AGENTS.md](../AGENTS.md)）。
+本文用 `<env>` 表示项目 Conda 环境目录：用 `conda env create -f environment.yml` 创建（默认环境名 `lossless-lens`，可加 `-n <名称>` 自定名称），`conda env list` 可查看路径。`environment.yml` 早期版本的环境名是 `flac-forensics`：已建好的旧环境可以继续使用，命令里换成旧环境的路径或名称即可；也可以用 `conda env create -f environment.yml` 重新建一个 `lossless-lens` 环境。命令直接调用 `<env>\python.exe`，无需激活环境；本仓库开发机为 `K:\DevEnv\conda\envs\lossless-lens\python.exe`（见 [AGENTS.md](../AGENTS.md)）。
 
 ```powershell
 $PY = '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
