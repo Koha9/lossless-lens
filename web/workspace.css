@@ -183,6 +183,52 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .settings-group input:disabled { opacity: .55; cursor: not-allowed; }
 .settings-group .settings-field-help { margin: 6px 0 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
 .settings-group .settings-warning { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: #efb26c; }
+.settings-color-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px;
+}
+.settings-color-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border: 1px solid #202a2f; background: #10161a;
+}
+.settings-color-item label {
+  margin: 0; font-size: 12px; font-weight: 500; color: #d5ded8; cursor: pointer;
+  flex: 1 1 auto; min-width: 0;
+}
+.settings-color-control {
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+}
+.settings-color-hex {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  font-variant-numeric: tabular-nums; text-transform: lowercase;
+}
+.settings-group input[type="color"] {
+  width: 28px; height: 22px; padding: 1px; border: 1px solid #39464c;
+  background: #0d1316; cursor: pointer; flex: 0 0 auto;
+}
+.settings-group input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.settings-group input[type="color"]::-webkit-color-swatch { border: 0; }
+.settings-group input[type="color"]::-moz-color-swatch { border: 0; }
+.settings-range-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.settings-range-field { margin: 0; }
+.settings-range-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px;
+}
+.settings-range-head label { margin: 0; }
+.settings-range-value {
+  font-family: var(--mono); font-size: 11px; color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.settings-group input[type="range"] {
+  width: 100%; height: 20px; padding: 0; border: 0; background: transparent;
+  accent-color: var(--accent); cursor: pointer;
+}
+.settings-group-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid #202a2f;
+}
+@media (max-width: 480px) {
+  .settings-color-grid { grid-template-columns: 1fr; }
+}
 #settings-note { margin: 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; }
 #settings-error { margin: 0; color: #f7a79b; font-size: 12px; }
 .settings-actions {
@@ -308,20 +354,33 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 }
 .chart-hidden-empty p { margin: 0; max-width: 460px; }
 
-/* R-4: 3D frequency section readout and overlay. Section colors stay clear of the 8-track palette. */
-:root { --section-up: #ff3b3b; --section-down: #2f6dff; --section-flat: #8a9399; --section-base: #ffffff; }
+/* R-4 / R-5 / R-6 (v0.5.0): 3D frequency section readout, corner frequency badge, and softened customizable overlay colors. */
+:root {
+  --section-plane-color: #9ab6d6;
+  --section-plane-fill: rgba(154, 182, 214, 0.07);
+  --section-plane-stroke: rgba(154, 182, 214, 0.34);
+  --section-up: #e07878;
+  --section-down: #6c96e0;
+  --section-flat: #7d8a92;
+  --section-base: #cfd9df;
+  --section-diff-opacity: 0.78;
+  --section-flat-opacity: 0.68;
+  --section-base-line-opacity: 0.72;
+}
 .spectrum-stage { position: relative; }
 .section-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
-.section-plane { fill: rgba(159, 196, 255, .13); stroke: rgba(188, 214, 255, .6); stroke-width: 1; }
-.section-base-line { stroke: var(--section-base); stroke-width: 1.5; stroke-dasharray: 5 4; }
-.section-stem { stroke-width: 3; stroke-linecap: round; }
+.section-plane { fill: var(--section-plane-fill); stroke: var(--section-plane-stroke); stroke-width: 1; }
+.section-base-line { stroke: var(--section-base); stroke-opacity: var(--section-base-line-opacity); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.section-stem { stroke-width: 3; stroke-linecap: round; stroke-opacity: var(--section-diff-opacity); }
 .section-stem.is-up { stroke: var(--section-up); }
 .section-stem.is-down { stroke: var(--section-down); }
-.section-stem.is-flat { stroke: var(--section-flat); }
-.section-point { stroke: #0d1316; stroke-width: 1.2; fill: var(--section-flat); }
-.section-point.is-up { fill: var(--section-up); }
-.section-point.is-down { fill: var(--section-down); }
-.section-point.is-base { fill: var(--section-base); stroke-width: 1.5; }
+.section-stem.is-flat { stroke: var(--section-flat); stroke-opacity: var(--section-flat-opacity); }
+.section-point { stroke: #0d1316; stroke-width: 1.2; fill: var(--section-flat); fill-opacity: var(--section-flat-opacity); stroke-opacity: var(--section-diff-opacity); }
+.section-point.is-up { fill: var(--section-up); fill-opacity: var(--section-diff-opacity); }
+.section-point.is-down { fill: var(--section-down); fill-opacity: var(--section-diff-opacity); }
+.section-point.is-base { fill: var(--section-base); fill-opacity: var(--section-diff-opacity); stroke-width: 1.5; }
+.section-freq-badge rect { fill: rgba(16, 21, 25, 0.72); stroke: var(--section-plane-stroke); stroke-width: 1; shape-rendering: crispEdges; }
+.section-freq-badge text { fill: var(--text); font-family: var(--mono); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .section-readout { border-top: 1px solid #273036; padding: 6px 12px 8px; font-size: 11px; color: var(--muted); }
 .section-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .section-key strong { color: #c6d0ca; font-weight: 550; }
@@ -341,7 +400,7 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .section-track.is-missing .section-db { color: var(--muted); }
 .section-delta { font-family: var(--mono); white-space: nowrap; }
 .section-delta.is-up { color: var(--section-up); }
-.section-delta.is-down { color: #6f98ff; }
+.section-delta.is-down { color: var(--section-down); }
 .section-delta.is-flat { color: var(--section-flat); }
 .section-delta.is-base { color: var(--section-base); }
 .section-track.is-base { border-color: var(--section-base); }

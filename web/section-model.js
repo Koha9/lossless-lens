@@ -227,6 +227,65 @@ const LensSection = (() => {
     return removed;
   }
 
-  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
+  // R-5 (v0.5.0): format the active 3D section frequency in kHz with two decimal places, matching
+  // the Frequency (kHz) axis unit.
+  function formatSectionFrequency(freqKhz) {
+    if (typeof freqKhz !== "number" || !Number.isFinite(freqKhz)) return "";
+    const rounded = Math.round(freqKhz * 100) / 100;
+    const normalized = Object.is(rounded, -0) ? 0 : rounded;
+    return `${normalized.toFixed(2)} kHz`;
+  }
+
+  // Pick the highest corner (smallest screen y) of the projected section plane for the frequency
+  // badge, preferring the top edge (planePts[2], planePts[3], z = 0 dB) unless an inverted camera
+  // puts a bottom corner higher. Ties within Y_EPS pick the rightmost corner (larger x).
+  // Sizing uses a fixed monospace character estimate so 60fps redraws never call getBBox().
+  const BADGE_CHAR_WIDTH_PX = 6.8;
+  const BADGE_PAD_X_PX = 6;
+  const BADGE_HEIGHT_PX = 20;
+  const BADGE_OFFSET_X_PX = 4;
+  const BADGE_OFFSET_Y_PX = 4;
+  const BADGE_VIEWPORT_MARGIN_PX = 6;
+  const BADGE_CORNER_Y_EPS = 0.5;
+
+  function isScreenPoint(point) {
+    return Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]);
+  }
+  function pickHigherCorner(a, b) {
+    if (Math.abs(a[1] - b[1]) <= BADGE_CORNER_Y_EPS) return a[0] >= b[0] ? a : b;
+    return a[1] < b[1] ? a : b;
+  }
+  function sectionFrequencyBadgeLayout(planePts, label, viewportWidth, viewportHeight) {
+    if (!Array.isArray(planePts) || planePts.length < 4) return null;
+    const corners = planePts.slice(0, 4);
+    if (!corners.every(isScreenPoint)) return null;
+    if (typeof label !== "string" || !label.trim()) return null;
+    if (!(Number.isFinite(viewportWidth) && viewportWidth > 0 && Number.isFinite(viewportHeight) && viewportHeight > 0)) return null;
+
+    const topBest = pickHigherCorner(corners[2], corners[3]);
+    const bottomBest = pickHigherCorner(corners[0], corners[1]);
+    const anchor = bottomBest[1] < topBest[1] - BADGE_CORNER_Y_EPS ? bottomBest : topBest;
+
+    const width = Math.ceil(label.length * BADGE_CHAR_WIDTH_PX + BADGE_PAD_X_PX * 2);
+    const height = BADGE_HEIGHT_PX;
+    const cx = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4;
+    const dx = anchor[0] - cx;
+    const rawX = dx > 1 ? anchor[0] + BADGE_OFFSET_X_PX
+      : dx < -1 ? anchor[0] - width - BADGE_OFFSET_X_PX
+      : anchor[0] - width / 2;
+    const rawY = anchor[1] - height - BADGE_OFFSET_Y_PX;
+
+    const minX = viewportWidth >= width + BADGE_VIEWPORT_MARGIN_PX * 2 ? BADGE_VIEWPORT_MARGIN_PX : 0;
+    const maxX = Math.max(minX, viewportWidth - width - minX);
+    const minY = viewportHeight >= height + BADGE_VIEWPORT_MARGIN_PX * 2 ? BADGE_VIEWPORT_MARGIN_PX : 0;
+    const maxY = Math.max(minY, viewportHeight - height - minY);
+    const x = Math.round(Math.min(maxX, Math.max(minX, rawX)) * 10) / 10;
+    const y = Math.round(Math.min(maxY, Math.max(minY, rawY)) * 10) / 10;
+    const textX = Math.round((x + width / 2) * 10) / 10;
+    const textY = Math.round((y + height / 2) * 10) / 10;
+    return {x, y, width, height, textX, textY, anchor: [anchor[0], anchor[1]], label};
+  }
+
+  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
 })();
 if (typeof module !== "undefined") module.exports = LensSection;

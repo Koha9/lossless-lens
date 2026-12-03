@@ -14,6 +14,17 @@ state.settingsReady = false;
 state.settingsSaving = false;
 state.suspiciousThreshold = LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT;
 state.compareLimit = LensSettings.COMPARE_LIMIT_DEFAULT;
+const SECTION_COLORS_STORAGE_KEY = "lossless-lens-3d-colors";
+const SECTION_COLOR_INPUT_IDS = [
+  "color-section-up",
+  "color-section-down",
+  "color-section-flat",
+  "color-section-base",
+  "color-section-plane",
+  "opacity-section-plane",
+  "opacity-section-diff"
+];
+state.sectionColors = LensSettings.normalizeSectionColors(null);
 state.transferRunning = false;
 state.transferDone = false;
 state.stopRequested = false;
@@ -74,11 +85,62 @@ async function applyAnalysisWorkers(workers) {
 function updateCompareLimitWarning() {
   $("compare-limit-warning").hidden = !LensSettings.shouldWarnCompareLimit($("compare-limit").value);
 }
+function loadSavedSectionColors() {
+  try {
+    const raw = localStorage.getItem(SECTION_COLORS_STORAGE_KEY);
+    if (raw) return LensSettings.normalizeSectionColors(JSON.parse(raw));
+  } catch { /* Storage can be disabled or contain invalid JSON. */ }
+  return LensSettings.normalizeSectionColors(null);
+}
+function applySectionColors(colors) {
+  const vars = LensSettings.sectionColorCssVars(colors);
+  const rootStyle = document.documentElement.style;
+  for (const [name, value] of Object.entries(vars)) rootStyle.setProperty(name, value);
+}
+function formatPercent(ratio) {
+  return `${Math.round(ratio * 100)}%`;
+}
+function syncSectionColorReadouts(colors) {
+  $("color-section-up-hex").textContent = colors.upColor;
+  $("color-section-down-hex").textContent = colors.downColor;
+  $("color-section-flat-hex").textContent = colors.flatColor;
+  $("color-section-base-hex").textContent = colors.baseColor;
+  $("color-section-plane-hex").textContent = colors.planeColor;
+  $("opacity-section-plane-value").textContent = formatPercent(colors.planeOpacity);
+  $("opacity-section-diff-value").textContent = formatPercent(colors.diffOpacity);
+}
+function populateSectionColorInputs(colors) {
+  const normalized = LensSettings.normalizeSectionColors(colors);
+  $("color-section-up").value = normalized.upColor;
+  $("color-section-down").value = normalized.downColor;
+  $("color-section-flat").value = normalized.flatColor;
+  $("color-section-base").value = normalized.baseColor;
+  $("color-section-plane").value = normalized.planeColor;
+  $("opacity-section-plane").value = String(normalized.planeOpacity);
+  $("opacity-section-diff").value = String(normalized.diffOpacity);
+  syncSectionColorReadouts(normalized);
+}
+function readSectionColorInputs() {
+  return LensSettings.normalizeSectionColors({
+    upColor: $("color-section-up").value,
+    downColor: $("color-section-down").value,
+    flatColor: $("color-section-flat").value,
+    baseColor: $("color-section-base").value,
+    planeColor: $("color-section-plane").value,
+    planeOpacity: $("opacity-section-plane").value,
+    diffOpacity: $("opacity-section-diff").value
+  });
+}
+function previewSectionColorInputs() {
+  const preview = readSectionColorInputs();
+  syncSectionColorReadouts(preview);
+  applySectionColors(preview);
+}
 function updateSettingsControls() {
   const locked = !state.settingsReady || state.settingsSaving;
   $("open-settings").disabled = locked;
   $("analysis-workers").disabled = locked || state.busy;
-  for (const id of ["suspicious-threshold", "compare-limit", "restore-settings", "save-settings"]) $(id).disabled = locked;
+  for (const id of ["suspicious-threshold", "compare-limit", ...SECTION_COLOR_INPUT_IDS, "reset-3d-colors", "restore-settings", "save-settings"]) $(id).disabled = locked;
   for (const id of ["close-settings", "cancel-settings"]) $(id).disabled = state.settingsSaving;
   setText($("save-settings"), state.settingsSaving ? "正在保存…" : "保存设置");
   setText($("settings-note"), state.settingsSaving ? "正在保存设置…" : state.busy
@@ -89,6 +151,7 @@ function openSettings() {
   $("analysis-workers").value = String(state.analysisWorkers);
   $("suspicious-threshold").value = String(state.suspiciousThreshold);
   $("compare-limit").value = String(state.compareLimit);
+  populateSectionColorInputs(state.sectionColors);
   updateCompareLimitWarning();
   $("settings-error").hidden = true;
   updateSettingsControls();
@@ -100,6 +163,7 @@ async function saveSettings() {
   const threshold = LensSettings.parseSuspiciousThreshold($("suspicious-threshold").value, null);
   const compareLimit = LensSettings.parseCompareLimit($("compare-limit").value, null);
   if (threshold === null || compareLimit === null) return;
+  const sectionColors = readSectionColorInputs();
   const workersChanged = !state.busy && workers !== state.analysisWorkers;
   state.settingsSaving = true;
   $("settings-error").hidden = true;
@@ -109,10 +173,13 @@ async function saveSettings() {
     if (workersChanged) await applyAnalysisWorkers(workers);
     state.suspiciousThreshold = threshold;
     state.compareLimit = compareLimit;
+    state.sectionColors = sectionColors;
+    applySectionColors(state.sectionColors);
     try {
       if (workersChanged) localStorage.setItem("flac-analysis-workers", String(state.analysisWorkers));
       localStorage.setItem("flac-suspicious-threshold", String(state.suspiciousThreshold));
       localStorage.setItem("flac-compare-limit", String(state.compareLimit));
+      localStorage.setItem(SECTION_COLORS_STORAGE_KEY, JSON.stringify(state.sectionColors));
     } catch { /* Optional preferences. */ }
     $("settings-dialog").close();
     updateSelection();
@@ -1155,12 +1222,23 @@ function drawSectionOverlay() {
     const [a, b] = [at(from), at(to)];
     return svgNode("line", {class: className, x1: a[0], y1: a[1], x2: b[0], y2: b[1]});
   };
-  const nodes = [svgNode("polygon", {class: "section-plane", points: geometry.plane.map((point) => at(point).join(",")).join(" ")})];
+  const planePts = geometry.plane.map((point) => at(point));
+  const nodes = [svgNode("polygon", {class: "section-plane", points: planePts.map((point) => point.join(",")).join(" ")})];
   if (geometry.baseLine) nodes.push(line(...geometry.baseLine, "section-base-line"));
   for (const stem of geometry.stems) nodes.push(line(stem.from, stem.to, `section-stem is-${stem.kind}`));
   for (const point of geometry.points) {
     const [cx, cy] = at(point.at);
     nodes.push(svgNode("circle", {class: `section-point is-${point.kind}`, cx, cy, r: point.kind === "base" ? 5.5 : 4}));
+  }
+  // R-5 (v0.5.0): render corner frequency badge last so lines/stems never cross over the text.
+  const freqLabel = LensSection.formatSectionFrequency(section.f);
+  const badge = LensSection.sectionFrequencyBadgeLayout(planePts, freqLabel, stage.width, stage.height);
+  if (badge) {
+    const group = svgNode("g", {class: "section-freq-badge"});
+    const labelNode = svgNode("text", {x: badge.textX, y: badge.textY, "text-anchor": "middle", "dominant-baseline": "central"});
+    labelNode.textContent = badge.label;
+    group.append(svgNode("rect", {x: badge.x, y: badge.y, width: badge.width, height: badge.height}), labelNode);
+    nodes.push(group);
   }
   overlay.replaceChildren(...nodes);
 }
@@ -1415,12 +1493,29 @@ $("open-settings").addEventListener("click", openSettings);
 $("settings-form").addEventListener("submit", (event) => { event.preventDefault(); saveSettings(); });
 $("compare-limit").addEventListener("input", updateCompareLimitWarning);
 $("compare-limit").addEventListener("change", updateCompareLimitWarning);
-for (const id of ["close-settings", "cancel-settings"]) $(id).addEventListener("click", () => $("settings-dialog").close());
-$("settings-dialog").addEventListener("cancel", (event) => { if (state.settingsSaving) event.preventDefault(); });
+for (const id of SECTION_COLOR_INPUT_IDS) {
+  $(id).addEventListener("input", previewSectionColorInputs);
+  $(id).addEventListener("change", previewSectionColorInputs);
+}
+$("reset-3d-colors").addEventListener("click", () => {
+  populateSectionColorInputs(LensSettings.SECTION_COLORS_DEFAULT);
+  applySectionColors(LensSettings.SECTION_COLORS_DEFAULT);
+});
+for (const id of ["close-settings", "cancel-settings"]) $(id).addEventListener("click", () => {
+  applySectionColors(state.sectionColors);
+  $("settings-dialog").close();
+});
+$("settings-dialog").addEventListener("cancel", (event) => {
+  if (state.settingsSaving) { event.preventDefault(); return; }
+  applySectionColors(state.sectionColors);
+});
+$("settings-dialog").addEventListener("close", () => { applySectionColors(state.sectionColors); });
 $("restore-settings").addEventListener("click", () => {
   if (!state.busy) $("analysis-workers").value = String(state.defaultAnalysisWorkers);
   $("suspicious-threshold").value = String(LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT);
   $("compare-limit").value = String(LensSettings.COMPARE_LIMIT_DEFAULT);
+  populateSectionColorInputs(LensSettings.SECTION_COLORS_DEFAULT);
+  applySectionColors(LensSettings.SECTION_COLORS_DEFAULT);
   updateCompareLimitWarning();
 });
 $("stop-analysis").addEventListener("click", () => { state.analysisRun?.stop(); });
@@ -1441,6 +1536,9 @@ $("close-export").addEventListener("click", () => $("export-dialog").close());
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => scheduleRender().catch(renderError), 180); });
 (async () => {
+  state.sectionColors = loadSavedSectionColors();
+  applySectionColors(state.sectionColors);
+  populateSectionColorInputs(state.sectionColors);
   try {
     if (!window.Plotly) throw new Error("图表库未能加载。请确认已安装 requirements-web.txt，然后刷新页面。");
     const config = await api("/api/config");

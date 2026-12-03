@@ -1,7 +1,7 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
+const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
@@ -349,4 +349,90 @@ test("trimFutureCameraKeyframes trims every camera component and skips foreign e
   assert.deepEqual(active.distance._time, [0]);
   assert.equal(active.note, "not a vector");
   for (const missing of [null, undefined, 42, "camera"]) assert.equal(trimFutureCameraKeyframes(missing, now), 0);
+});
+
+test("formatSectionFrequency formats kHz to two decimal places and rejects non-finite values", () => {
+  assert.equal(formatSectionFrequency(16.05), "16.05 kHz");
+  assert.equal(formatSectionFrequency(16.054), "16.05 kHz");
+  assert.equal(formatSectionFrequency(16.055), "16.06 kHz");
+  assert.equal(formatSectionFrequency(0), "0.00 kHz");
+  assert.equal(formatSectionFrequency(-0), "0.00 kHz");
+  assert.equal(formatSectionFrequency(-0.001), "0.00 kHz");
+  assert.equal(formatSectionFrequency(48), "48.00 kHz");
+  assert.equal(formatSectionFrequency(192), "192.00 kHz");
+  for (const bad of [NaN, Infinity, -Infinity, null, undefined, "16.05"]) {
+    assert.equal(formatSectionFrequency(bad), "");
+  }
+});
+
+test("sectionFrequencyBadgeLayout picks the highest top corner, breaks ties rightward, and handles inverted views", () => {
+  // Normal view: plane[2] is higher (smaller y) than plane[3]; bottom corners plane[0..1] are lower.
+  const normal = [[300, 320], [420, 300], [420, 110], [300, 135]];
+  const normalLayout = sectionFrequencyBadgeLayout(normal, "16.05 kHz", 900, 460);
+  assert.ok(normalLayout);
+  assert.deepEqual(normalLayout.anchor, [420, 110]);
+  assert.equal(normalLayout.label, "16.05 kHz");
+  assert.ok(normalLayout.width > 50 && normalLayout.height === 20);
+  assert.ok(normalLayout.x > 420, "outward offset to the right when anchor is right of centroid");
+  assert.ok(normalLayout.y + normalLayout.height < 110, "placed slightly above the top corner");
+  near(normalLayout.textX, normalLayout.x + normalLayout.width / 2, 0.2);
+  near(normalLayout.textY, normalLayout.y + normalLayout.height / 2, 0.2);
+
+  // Normal view where left top corner (plane[3]) is higher than plane[2].
+  const leftHigher = [[300, 300], [420, 320], [420, 140], [300, 100]];
+  const leftLayout = sectionFrequencyBadgeLayout(leftHigher, "12.50 kHz", 900, 460);
+  assert.deepEqual(leftLayout.anchor, [300, 100]);
+  assert.ok(leftLayout.x + leftLayout.width < 300, "outward offset to the left when anchor is left of centroid");
+
+  // Symmetric top corners (same y within 0.5 px): pick the corner with larger x.
+  const symmetric = [[260, 310], [460, 310], [460, 120.2], [260, 120]];
+  const symLayout = sectionFrequencyBadgeLayout(symmetric, "8.00 kHz", 900, 460);
+  assert.deepEqual(symLayout.anchor, [460, 120.2]);
+
+  // Inverted view (camera upside down): bottom corner plane[0] has smaller y than top edge.
+  const inverted = [[220, 75], [340, 95], [340, 310], [220, 290]];
+  const invLayout = sectionFrequencyBadgeLayout(inverted, "20.00 kHz", 900, 460);
+  assert.deepEqual(invLayout.anchor, [220, 75]);
+
+  // Inverted symmetric bottom corners: pick larger x among bottom corners.
+  const invertedSym = [[220, 75], [340, 75.3], [340, 300], [220, 300]];
+  const invSymLayout = sectionFrequencyBadgeLayout(invertedSym, "20.00 kHz", 900, 460);
+  assert.deepEqual(invSymLayout.anchor, [340, 75.3]);
+
+  // Flat/top-down projection where top and bottom coincide: top edge stays preferred.
+  const topDown = [[200, 150], [360, 150], [360, 150], [200, 150]];
+  const flatLayout = sectionFrequencyBadgeLayout(topDown, "4.25 kHz", 900, 460);
+  assert.deepEqual(flatLayout.anchor, [360, 150]);
+});
+
+test("sectionFrequencyBadgeLayout clamps strictly inside the SVG viewport and rejects bad inputs", () => {
+  // Near top-right edge: must stay within [6, width - 6] and [6, height - 6].
+  const topRight = [[820, 200], [895, 180], [895, 8], [820, 28]];
+  const clampedTR = sectionFrequencyBadgeLayout(topRight, "192.00 kHz", 900, 460);
+  assert.ok(clampedTR.x >= 6 && clampedTR.x + clampedTR.width <= 900 - 6);
+  assert.ok(clampedTR.y >= 6 && clampedTR.y + clampedTR.height <= 460 - 6);
+
+  // Near top-left edge (off-screen negative coordinates).
+  const topLeft = [[-10, 160], [60, 180], [60, 10], [-10, -20]];
+  const clampedTL = sectionFrequencyBadgeLayout(topLeft, "0.00 kHz", 900, 460);
+  assert.equal(clampedTL.x, 6);
+  assert.equal(clampedTL.y, 6);
+
+  // Below bottom edge.
+  const bottom = [[400, 520], [500, 520], [500, 490], [400, 490]];
+  const clampedBottom = sectionFrequencyBadgeLayout(bottom, "10.00 kHz", 900, 460);
+  assert.ok(clampedBottom.y + clampedBottom.height <= 460 - 6);
+
+  // Tiny viewport narrower than badge: stays finite and non-negative.
+  const tiny = sectionFrequencyBadgeLayout([[20, 20], [30, 20], [30, 10], [20, 10]], "16.05 kHz", 40, 16);
+  assert.equal(tiny.x, 0);
+  assert.equal(tiny.y, 0);
+
+  // Invalid inputs return null.
+  assert.equal(sectionFrequencyBadgeLayout(null, "16.05 kHz", 900, 460), null);
+  assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1]], "16.05 kHz", 900, 460), null);
+  assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [NaN, 0], [0, 1]], "16.05 kHz", 900, 460), null);
+  assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "", 900, 460), null);
+  assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "16.05 kHz", 0, 460), null);
+  assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "16.05 kHz", 900, -10), null);
 });

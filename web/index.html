@@ -96,7 +96,68 @@
             <p id="compare-limit-help" class="settings-field-help">默认 10 首，可设置 1–20 首。2D 叠加与 3D 堆叠统一使用此上限；调低后不清空现有勾选与图表。</p>
           </div>
         </section>
-        <div id="settings-slot-3d" class="settings-slot" hidden></div>
+        <section class="settings-group" id="settings-group-3d-colors" aria-labelledby="settings-group-3d-colors-title">
+          <div class="settings-group-head">
+            <h3 id="settings-group-3d-colors-title">3D 频谱配色</h3>
+            <p>仅调整 3D 截面平面、差分线与基准点颜色和透明度；曲目曲线保持自动配色。</p>
+          </div>
+          <div class="settings-color-grid">
+            <div class="settings-color-item">
+              <label for="color-section-up">高于基准</label>
+              <span class="settings-color-control">
+                <span id="color-section-up-hex" class="settings-color-hex">#e07878</span>
+                <input id="color-section-up" type="color" value="#e07878" disabled>
+              </span>
+            </div>
+            <div class="settings-color-item">
+              <label for="color-section-down">低于基准</label>
+              <span class="settings-color-control">
+                <span id="color-section-down-hex" class="settings-color-hex">#6c96e0</span>
+                <input id="color-section-down" type="color" value="#6c96e0" disabled>
+              </span>
+            </div>
+            <div class="settings-color-item">
+              <label for="color-section-flat">接近基准</label>
+              <span class="settings-color-control">
+                <span id="color-section-flat-hex" class="settings-color-hex">#7d8a92</span>
+                <input id="color-section-flat" type="color" value="#7d8a92" disabled>
+              </span>
+            </div>
+            <div class="settings-color-item">
+              <label for="color-section-base">基准线与点</label>
+              <span class="settings-color-control">
+                <span id="color-section-base-hex" class="settings-color-hex">#cfd9df</span>
+                <input id="color-section-base" type="color" value="#cfd9df" disabled>
+              </span>
+            </div>
+            <div class="settings-color-item">
+              <label for="color-section-plane">截面平面色</label>
+              <span class="settings-color-control">
+                <span id="color-section-plane-hex" class="settings-color-hex">#9ab6d6</span>
+                <input id="color-section-plane" type="color" value="#9ab6d6" disabled>
+              </span>
+            </div>
+          </div>
+          <div class="settings-range-list">
+            <div class="settings-range-field">
+              <div class="settings-range-head">
+                <label for="opacity-section-plane">平面透明度</label>
+                <output id="opacity-section-plane-value" class="settings-range-value" for="opacity-section-plane">7%</output>
+              </div>
+              <input id="opacity-section-plane" type="range" min="0.02" max="0.30" step="0.01" value="0.07" disabled>
+            </div>
+            <div class="settings-range-field">
+              <div class="settings-range-head">
+                <label for="opacity-section-diff">差分与点透明度</label>
+                <output id="opacity-section-diff-value" class="settings-range-value" for="opacity-section-diff">78%</output>
+              </div>
+              <input id="opacity-section-diff" type="range" min="0.20" max="1.00" step="0.01" value="0.78" disabled>
+            </div>
+          </div>
+          <div class="settings-group-actions">
+            <button id="reset-3d-colors" class="secondary-button" type="button" disabled>恢复默认配色</button>
+          </div>
+        </section>
         <div id="settings-slot-layout" class="settings-slot" hidden></div>
         <p id="settings-note" role="status"></p>
         <p id="settings-error" role="alert" hidden></p>
