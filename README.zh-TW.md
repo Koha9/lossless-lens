@@ -4,7 +4,7 @@
 
 本機音訊篩查與頻譜比較工具。批次檢視歌曲中可能存在的有損轉碼、升頻和位元深度補零跡象，再透過 2D / 3D 圖表比較細節。
 
-**[快速開始](#快速開始)** · [使用指南（簡體中文）](docs/usage.md) · [命令列](#其他用法)
+**[Windows 下載使用](#windows-下載使用無需-python)** · [從原始碼執行](#從原始碼執行) · [使用指南（簡體中文）](docs/usage.md) · [命令列](#其他用法)
 
 > 分數表示可疑特徵的強度，不是真偽機率。錄音頻寬、母帶濾波等也會觸發提示；未檢出異常不代表已確認是真正的無損來源。
 
@@ -41,21 +41,43 @@ SmartScreen 若提示未簽署，請點「其他資訊 → 仍要執行」。
 
 ## 從原始碼執行
 
+支援在 **macOS、Linux、Windows** 上不使用打包版直接執行。需要 **Python 3.10+**，建議使用 **Python 3.12**。
 
-
-建議使用 Python 3.12。請在已安裝 Conda 的終端機執行：
+**方式 1：`venv + pip`（未安裝 Conda 時推薦）：**
 
 ```sh
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
-conda env create -f environment.yml
-conda run -n lossless-lens python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
+
+# macOS / Linux（Linux 需先安裝系統 libsndfile，如 Ubuntu/Debian: sudo apt install -y python3-venv libsndfile1 ffmpeg）
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
 ```
 
-開啟 主控台列印的位址（形如 `http://127.0.0.1:<port>`，連接埠由系統自動分配），勾選曲目後點擊 **Analyze selected** 或 **Compare**。首次掃描只列出檔案，不會自動分析。
+```powershell
+# Windows (PowerShell：直接呼叫 .venv 內的 python.exe，無需啟用 Activate.ps1)
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.\.venv\Scripts\python.exe web_app.py --folder "D:\Music"
+```
 
-- 將 `D:\Music` 替換為音訊目錄，也可使用 UNC 路徑。省略 `--folder` 時使用啟動目錄，`--port` 可變更連接埠。
+**方式 2：Conda / Miniforge：**
+
+```sh
+conda env create -f environment.yml
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
+```
+
+三平台完整相依套件安裝（Linux `libsndfile`、macOS/Linux/Windows FFmpeg）、無桌面 / SSH / WSL2 執行方式與常見排錯，請參閱**[macOS / Linux / Windows 完整原始碼執行指南（簡體中文）](docs/usage.md#从源码运行)**。
+
+開啟主控台列印的位址（形如 `http://127.0.0.1:<port>`，連接埠由系統自動分配），勾選曲目後點擊 **Analyze selected** 或 **Compare**。首次掃描只列出檔案，不會自動分析。
+
+- 將 `~/Music` 或 `D:\Music` 替換為音訊目錄（Windows 也支援 UNC 路徑）。常用參數：`--folder`（預設啟動目錄）、`--port`（預設 `0` 自動分配）、`--host 0.0.0.0`（選用區網存取，無密碼驗證）、`--no-browser`（無桌面 / SSH / WSL2 必用）。
 - SoundFile 無法解碼的格式需要 **FFmpeg / ffprobe**，設定方式請參閱[使用指南（簡體中文）](docs/usage.md#音频格式与-ffmpeg)。
 - 在終端機按 **Ctrl+C** 停止服務。關閉瀏覽器不會結束服務。
 

@@ -4,7 +4,7 @@
 
 ローカルで動作する音声のスクリーニング・スペクトル比較ツールです。非可逆圧縮音源からの変換、アップサンプリング、ビット深度の水増しの兆候をまとめて調べ、2D / 3D グラフで詳しく比較できます。
 
-**[クイックスタート](#クイックスタート)** · [使い方ガイド（簡体字中国語）](docs/usage.md) · [CLI](#その他の使い方)
+**[Windows 向けダウンロード](#windows-向けダウンロードpython-不要)** · [ソースから実行](#ソースから実行) · [使い方ガイド（簡体字中国語）](docs/usage.md) · [CLI](#その他の使い方)
 
 > スコアは疑わしい特徴の強さを示すもので、真偽の確率ではありません。録音帯域やマスタリング時のフィルターでも同様の兆候が現れます。異常が検出されなくても、ロスレス音源であることの証明にはなりません。
 
@@ -41,21 +41,43 @@ SmartScreen の警告が出た場合は「詳細情報 → 実行」を選択し
 
 ## ソースから実行
 
+パッケージ版を使わず **macOS・Linux・Windows** で直接実行できます。**Python 3.10+**（Python 3.12 推奨）が必要です。
 
-
-Python 3.12 を推奨します。Conda が使えるターミナルで実行してください。
+**方法 1：`venv + pip`（Conda 未導入の場合に推奨）**
 
 ```sh
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
-conda env create -f environment.yml
-conda run -n lossless-lens python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
+
+# macOS / Linux（Linux では先に libsndfile を導入。例 Ubuntu/Debian: sudo apt install -y python3-venv libsndfile1 ffmpeg）
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
 ```
 
-コンソールに表示されたアドレス（例：`http://127.0.0.1:<port>`、ポートは自動割り当て） を開き、曲を選択して **Analyze selected** または **Compare** をクリックします。最初のスキャンではファイルの一覧のみを取得し、自動解析は行いません。
+```powershell
+# Windows (PowerShell：Activate.ps1 の実行ポリシー制限を避けるため .venv 内の python.exe を直接指定)
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.\.venv\Scripts\python.exe web_app.py --folder "D:\Music"
+```
 
-- `D:\Music` を音声フォルダーに置き換えてください。UNC パスも使えます。`--folder` を省略すると起動フォルダーを使い、`--port` でポートを変更できます。
+**方法 2：Conda / Miniforge**
+
+```sh
+conda env create -f environment.yml
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
+```
+
+OS ごとの依存関係（Linux の `libsndfile`、各 OS の FFmpeg）、ヘッドレス環境・SSH・WSL2 での起動方法やトラブルシューティングは、**[macOS / Linux / Windows 向け詳細ガイド（簡体字中国語）](docs/usage.md#从源码运行)**を参照してください。
+
+コンソールに表示されたアドレス（例：`http://127.0.0.1:<port>`、ポートは自動割り当て）を開き、曲を選択して **Analyze selected** または **Compare** をクリックします。最初のスキャンではファイルの一覧のみを取得し、自動解析は行いません。
+
+- `~/Music` や `D:\Music` を音声フォルダーに置き換えてください（Windows では UNC パスも使用可）。主なオプション：`--folder`（既定は起動フォルダー）、`--port`（既定 `0` で自動割り当て）、`--host 0.0.0.0`（任意の LAN アクセス、認証なし）、`--no-browser`（ヘッドレス／SSH／WSL2 向け）。
 - SoundFile がデコードできない形式には **FFmpeg / ffprobe** が必要です。[設定方法（簡体字中国語）](docs/usage.md#音频格式与-ffmpeg)をご覧ください。
 - 停止するにはターミナルで **Ctrl+C** を押します。ブラウザーを閉じてもサーバーは終了しません。
 

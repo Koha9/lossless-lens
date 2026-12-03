@@ -41,21 +41,43 @@ If Windows SmartScreen warns that the app is unsigned, click **More info → Run
 
 ## Quick start (from source)
 
+Runs on **macOS, Linux, and Windows** without the packaged bundle. Requires **Python 3.10+** (Python 3.12 recommended).
 
-
-Python 3.12 is recommended. Run these commands in a terminal with Conda available:
+**Option 1 — `venv + pip` (recommended if you do not use Conda):**
 
 ```sh
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
+
+# macOS / Linux (on Linux, install system libsndfile first, e.g.: sudo apt install -y python3-venv libsndfile1 ffmpeg)
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
+```
+
+```powershell
+# Windows (PowerShell — calls .venv directly, no Activate.ps1 execution policy needed)
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.\.venv\Scripts\python.exe web_app.py --folder "D:\Music"
+```
+
+**Option 2 — Conda / Miniforge:**
+
+```sh
 conda env create -f environment.yml
 conda run -n lossless-lens python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
 ```
+
+See the **[full macOS / Linux / Windows source guide (Chinese)](docs/usage.md#从源码运行)** for per-platform system dependencies (`libsndfile`, FFmpeg), headless/SSH/WSL2 usage, and troubleshooting.
 
 Open the address printed in the console (e.g. `http://127.0.0.1:<port>`; the port is chosen automatically), select tracks and click **Analyze selected** or **Compare**. The initial scan lists files without analyzing them.
 
-- Replace `D:\Music` with your audio folder, including a UNC path if needed. Without `--folder`, the app uses its startup directory; `--port` changes the port.
+- Replace `~/Music` or `D:\Music` with your audio folder (UNC paths work on Windows). Common flags: `--folder` (default: current directory), `--port` (default: `0` auto-pick), `--host 0.0.0.0` (optional LAN access, no authentication), `--no-browser` (for headless/SSH/WSL2).
 - Formats SoundFile cannot decode require **FFmpeg / ffprobe**. See the [format guide (Chinese)](docs/usage.md#音频格式与-ffmpeg).
 - Press **Ctrl+C** in the terminal to stop the server. Closing the browser does not stop it.
 
