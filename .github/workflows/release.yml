@@ -34,4 +34,4 @@ jobs:
         with:
           files: dist/LosslessLens-windows-x64.zip
           fail_on_unmatched_files: true
-          body_path: docs/releases/v0.3.0.md
+          body_path: docs/releases/${{ github.ref_name }}.md

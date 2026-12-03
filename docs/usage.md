@@ -99,7 +99,7 @@ Set-Location .\dist\LosslessLens
 
 ## 版本
 
-`python web_app.py --version` 或 `LosslessLens.exe --version` 输出 `LosslessLens 0.3.0`；页面页脚显示 `v0.3.0`。变更记录见 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)（MIT）。
+`python web_app.py --version` 或 `LosslessLens.exe --version` 输出 `LosslessLens 0.4.0`；页面页脚显示 `v0.4.0`。变更记录见 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)（MIT）。
 
 ## 开发与测试
 
@@ -109,7 +109,7 @@ Set-Location .\dist\LosslessLens
 $PY = '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
 & $PY -m pip install -r requirements-dev.txt
 & $PY -m unittest discover -s tests -v
-node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_i18n.js
+node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_i18n.js tests/test_section_model.js
 ```
 
 后端入口为 [web_app.py](../web_app.py)，分析和评分分别位于 [web_analysis.py](../web_analysis.py)、[web_forensics.py](../web_forensics.py)，文件整理位于 [file_operations.py](../file_operations.py)，前端位于 [web](../web)。
