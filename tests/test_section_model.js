@@ -1,7 +1,7 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
+const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
@@ -42,57 +42,119 @@ test("classifyDelta: >= +0.5 rises, <= -0.5 falls, |delta| < 0.5 is flat", () =>
   assert.equal(classifyDelta(-12), "down");
 });
 
-test("computeSection compares layer i with layer i-1, rounding so the readout matches the color", () => {
+test("computeBaseSection compares every layer with the base, rounding so the readout matches the color", () => {
   const flat = (value) => curve([0, 10], () => value);
-  const section = computeSection([flat(-10), flat(-9.5), flat(-9.51), flat(-10.01), flat(-10.5), flat(-10.5)], 5);
-  assert.deepEqual(section.values, [-10, -9.5, -9.51, -10.01, -10.5, -10.5]);
-  assert.deepEqual(section.segments.map((s) => [s.from, s.to, s.delta, s.kind]), [
-    [0, 1, .5, "up"], [1, 2, -.01, "flat"], [2, 3, -.5, "down"], [3, 4, -.49, "flat"], [4, 5, 0, "flat"]]);
-  // Floating-point noise around the boundary is rounded to 0.01 dB first.
-  const noisy = computeSection([flat(-0.1), flat(0.4)], 5);
-  assert.equal(noisy.segments[0].delta, .5);
-  assert.equal(noisy.segments[0].kind, "up");
-  assert.ok(Object.is(computeSection([flat(-1), flat(-1.001)], 5).segments[0].delta, 0));
+  // Base is layer 1 (-10 dB): +0.5 rises, -0.5 falls, ±0.49 and the -0.01 noise stay flat.
+  const section = computeBaseSection([flat(-10), flat(-9.5), flat(-9.51), flat(-10.01), flat(-10.5), flat(-10.49), flat(-12)], 5, 0);
+  assert.deepEqual(section.values, [-10, -9.5, -9.51, -10.01, -10.5, -10.49, -12]);
+  assert.equal(section.baseIndex, 0);
+  assert.equal(section.baseValue, -10);
+  assert.deepEqual(section.deltas, [null, .5, .49, -.01, -.5, -.49, -2]);
+  assert.deepEqual(section.kinds, ["base", "up", "flat", "flat", "down", "flat", "down"]);
+  // Floating-point noise around the boundary is rounded to 0.01 dB first (0.4 - (-0.1) = 0.5).
+  const noisy = computeBaseSection([flat(-0.1), flat(0.4), flat(-0.6)], 5, 0);
+  assert.deepEqual(noisy.deltas, [null, .5, -.5]);
+  assert.deepEqual(noisy.kinds, ["base", "up", "down"]);
+  assert.ok(Object.is(computeBaseSection([flat(-1), flat(-1.001)], 5, 0).deltas[1], 0));
+  // The base itself: kind "base", no delta, its own value kept. Any layer can be the base.
+  const middle = computeBaseSection([flat(-3), flat(-6), flat(-9)], 5, 1);
+  assert.deepEqual(middle.kinds, ["up", "base", "down"]);
+  assert.deepEqual(middle.deltas, [3, null, -3]);
+  assert.equal(middle.baseValue, -6);
 });
 
-test("computeSection breaks the polyline where a track has no value, with no fill-in", () => {
+test("computeBaseSection without a base, or with the base above its Nyquist, leaves points uncompared", () => {
   const wide = curve(grid(97, .5), (f) => -f);        // 48 kHz Nyquist
   const narrow = curve(grid(45, .5), (f) => -f / 2);  // 22 kHz Nyquist
-  const section = computeSection([wide, narrow, wide, null, wide], 30);
-  assert.deepEqual(section.values, [-30, null, -30, null, -30]);
-  assert.deepEqual(section.segments, [null, null, null, null]);
-  const data = sectionTraceData(section);
-  for (const kind of ["up", "down", "flat"]) assert.deepEqual(data[kind], {x: [], y: [], z: []});
-  assert.deepEqual(data.points, {x: [30, 30, 30], y: [1, 3, 5], z: [-30, -30, -30]});
-  // Below both Nyquists every layer is connected.
-  const low = computeSection([wide, narrow], 10);
+  for (const base of [-1, undefined, 7, 1.5]) {
+    const none = computeBaseSection([wide, narrow], 10, base);
+    assert.equal(none.baseIndex, -1);
+    assert.equal(none.baseValue, null);
+    assert.deepEqual(none.deltas, [null, null]);
+    assert.deepEqual(none.kinds, ["none", "none"]);
+  }
+  // Base (narrow) has no value at 30 kHz: the others are not compared, the base has no point.
+  const missing = computeBaseSection([wide, narrow, wide], 30, 1);
+  assert.equal(missing.baseIndex, 1);
+  assert.equal(missing.baseValue, null);
+  assert.deepEqual(missing.values, [-30, null, -30]);
+  assert.deepEqual(missing.kinds, ["none", null, "none"]);
+  assert.deepEqual(missing.deltas, [null, null, null]);
+  const geometry = sectionOverlayGeometry(missing, -120);
+  assert.equal(geometry.baseLine, null);
+  assert.deepEqual(geometry.stems, []);
+  assert.deepEqual(geometry.points.map((p) => [p.index, p.kind]), [[0, "none"], [2, "none"]]);
+});
+
+test("a track above its Nyquist or hidden has no point and no delta, with no fill-in", () => {
+  const wide = curve(grid(97, .5), (f) => -f);        // 48 kHz Nyquist
+  const narrow = curve(grid(45, .5), (f) => -f / 2);  // 22 kHz Nyquist
+  const section = computeBaseSection([wide, narrow, wide, null, curve(grid(97, .5), (f) => -f - 1)], 30, 0);
+  assert.deepEqual(section.values, [-30, null, -30, null, -31]);
+  assert.deepEqual(section.kinds, ["base", null, "flat", null, "down"]);
+  assert.deepEqual(section.deltas, [null, null, 0, null, -1]);
+  const geometry = sectionOverlayGeometry(section, -100);
+  assert.deepEqual(geometry.points.map((p) => p.at), [[30, 1, -30], [30, 3, -30], [30, 5, -31]]);
+  assert.deepEqual(geometry.stems.map((s) => [s.index, s.kind, s.from, s.to]), [
+    [2, "flat", [30, 3, -30], [30, 3, -30]], [4, "down", [30, 5, -30], [30, 5, -31]]]);
+  // Below both Nyquists every layer has a value.
+  const low = computeBaseSection([wide, narrow], 10, 0);
   assert.deepEqual(low.values, [-10, -5]);
-  assert.equal(low.segments[0].kind, "up");
+  assert.deepEqual(low.kinds, ["base", "up"]);
 });
 
-test("a single track has a value but no segments", () => {
-  const section = computeSection([curve([0, 20], (f) => -f)], 4);
+test("a single track is its own base; no tracks give an empty section", () => {
+  const section = computeBaseSection([curve([0, 20], (f) => -f)], 4, 0);
   assert.deepEqual(section.values, [-4]);
-  assert.deepEqual(section.segments, []);
-  const data = sectionTraceData(section);
-  assert.deepEqual(data.up.x, []);
-  assert.deepEqual(data.points, {x: [4], y: [1], z: [-4]});
-  assert.deepEqual(computeSection([], 4), {f: 4, values: [], segments: []});
+  assert.deepEqual(section.kinds, ["base"]);
+  const geometry = sectionOverlayGeometry(section, -90);
+  assert.deepEqual(geometry.stems, []);
+  assert.deepEqual(geometry.points, [{index: 0, kind: "base", at: [4, 1, -4]}]);
+  assert.deepEqual(computeBaseSection([], 4, -1), {f: 4, values: [], baseIndex: -1, baseValue: null, deltas: [], kinds: []});
+  assert.equal(sectionOverlayGeometry(null, -90), null);
 });
 
-test("eight tracks: one solid-colored segment per adjacent pair, grouped by kind", () => {
+test("selectBase: the curve under the pointer, sticky off the curves, cleared outside the plot", () => {
+  const curves = [{}, {}, null, {}];
+  // On a curve: that curve, whatever the mode or the previous base.
+  assert.equal(selectBase({hitIndex: 1, previous: 3, inside: true, curves}), 1);
+  assert.equal(selectBase({hitIndex: 1, previous: 3, inside: true, mode: "none", curves}), 1);
+  // Off the curves: sticky keeps the previous base, none drops it.
+  assert.equal(selectBase({hitIndex: -1, previous: 3, inside: true, curves}), 3);
+  assert.equal(selectBase({hitIndex: -1, previous: 3, inside: true, mode: "sticky", curves}), 3);
+  assert.equal(selectBase({hitIndex: -1, previous: 3, inside: true, mode: "none", curves}), -1);
+  assert.equal(selectBase({hitIndex: -1, previous: -1, inside: true, curves}), -1);
+  // Leaving the plot clears it in both modes, even on a stale hit.
+  assert.equal(selectBase({hitIndex: 1, previous: 3, inside: false, curves}), -1);
+  assert.equal(selectBase({hitIndex: -1, previous: 3, inside: false, mode: "none", curves}), -1);
+  // A hidden or vanished curve is never a base.
+  assert.equal(selectBase({hitIndex: -1, previous: 2, inside: true, curves}), -1);
+  assert.equal(selectBase({hitIndex: 2, previous: 0, inside: true, curves}), 0);
+  assert.equal(selectBase({hitIndex: -1, previous: 9, inside: true, curves}), -1);
+  assert.equal(selectBase({hitIndex: -1, previous: 1, inside: true, curves: []}), -1);
+  assert.equal(selectBase(), -1);
+});
+
+test("eight tracks: deltas against the highlighted base, overlay plane, base line, stems and points", () => {
   const levels = [-20, -18, -18.2, -25, -25.4, -10, null, -12];
   const curves = levels.map((level) => level === null ? curve([0, 5], () => -1) : curve([0, 22.05], () => level));
-  const section = computeSection(curves, 12);
+  const section = computeBaseSection(curves, 12, 1); // base: layer 2 at -18 dB
   assert.equal(section.values.length, 8);
   assert.equal(section.values[6], null); // 5 kHz Nyquist < 12 kHz
-  assert.deepEqual(section.segments.map((s) => s && s.kind), ["up", "flat", "down", "flat", "up", null, null]);
-  assert.deepEqual(section.segments.map((s) => s && s.delta), [2, -.2, -6.8, -.4, 15.4, null, null]);
-  const data = sectionTraceData(section);
-  assert.deepEqual(data.up, {x: [12, 12, null, 12, 12, null], y: [1, 2, null, 5, 6, null], z: [-20, -18, null, -25.4, -10, null]});
-  assert.deepEqual(data.down, {x: [12, 12, null], y: [3, 4, null], z: [-18.2, -25, null]});
-  assert.deepEqual(data.flat.y, [2, 3, null, 4, 5, null]);
-  assert.deepEqual(data.points.y, [1, 2, 3, 4, 5, 6, 8]);
+  assert.deepEqual(section.kinds, ["down", "base", "flat", "down", "down", "up", null, "up"]);
+  assert.deepEqual(section.deltas, [-2, null, -.2, -7, -7.4, 8, null, 6]);
+  const geometry = sectionOverlayGeometry(section, -120);
+  assert.deepEqual(geometry.plane, [[12, .5, -120], [12, 8.5, -120], [12, 8.5, 0], [12, .5, 0]]);
+  assert.deepEqual(geometry.baseLine, [[12, .5, -18], [12, 8.5, -18]]);
+  assert.deepEqual(geometry.stems.map((s) => [s.index, s.kind]), [[0, "down"], [2, "flat"], [3, "down"], [4, "down"], [5, "up"], [7, "up"]]);
+  for (const stem of geometry.stems) {
+    assert.deepEqual(stem.from, [12, stem.index + 1, -18]);
+    assert.deepEqual(stem.to, [12, stem.index + 1, levels[stem.index]]);
+  }
+  assert.deepEqual(geometry.points.map((p) => p.at[1]), [1, 2, 3, 4, 5, 6, 8]);
+  assert.equal(geometry.points.find((p) => p.kind === "base").index, 1);
+  // Moving the base re-colors everything against the new reference.
+  assert.deepEqual(computeBaseSection(curves, 12, 5).kinds, ["down", "down", "down", "down", "down", "base", null, "down"]);
 });
 
 // Orthographic test camera: column-major matrices like Plotly's cameraParams.
