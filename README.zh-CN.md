@@ -16,7 +16,7 @@
 - **分析进度详情**：可展开列出全部正在处理的曲目，并显示已处理、成功、失败和未启动数量。
 - **曲目整理**：复制或移动全部已勾选曲目，也可选择递归整父目录，执行前先预览实际范围。评分阈值只影响「勾选可疑」，不限制可整理的范围；默认保留目录结构，不覆盖已有文件。
 - **多格式支持**：FLAC、WAV、AIFF、MP3、M4A、AAC、OGG、Opus 等，部分格式需要 FFmpeg。
-- **本机处理**：服务仅监听 `127.0.0.1`，图表资源随依赖提供，音频不上传云端；会话缓存减少重复分析。
+- **本机处理**：服务默认仅监听 `127.0.0.1`（可用 `--host` 开启局域网访问），图表资源随依赖提供，音频不上传云端；会话缓存减少重复分析。
 
 ## 界面预览
 
@@ -87,5 +87,5 @@ conda run -n lossless-lens python flac_forensics.py "track.flac" --json report.j
 
 ## 版本与许可证
 
-- 版本查看：`python web_app.py --version` 或 `LosslessLens.exe --version`（输出 `LosslessLens 0.3.0`）；页面页脚同样显示 `v0.3.0`。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+- 版本查看：`python web_app.py --version` 或 `LosslessLens.exe --version`（输出 `LosslessLens 0.4.0`）；页面页脚同样显示 `v0.4.0`。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 - 本项目以 [MIT 许可证](LICENSE) 发布。

@@ -16,7 +16,7 @@ A local audio screening and spectrum comparison tool. Scan a music library for s
 - **Analysis progress details:** expandable details list every track being processed, with processed, succeeded, failed and not-started counts.
 - **Library organization:** copy or move every checked track (or, optionally, its whole parent folder recursively) with a preview of the real scope first. The score threshold only affects **Select suspicious**, not what can be organized. Existing files are never overwritten.
 - **Multiple formats:** FLAC, WAV, AIFF, MP3, M4A, AAC, OGG, Opus and more. Some formats require FFmpeg.
-- **Local processing:** the server listens only on `127.0.0.1`, charts use bundled resources, audio stays off the cloud, and session caching avoids repeat analysis.
+- **Local processing:** the server listens on `127.0.0.1` by default (use `--host` for optional LAN access), charts use bundled resources, audio stays off the cloud, and session caching avoids repeat analysis.
 
 ## Screenshots
 
@@ -87,5 +87,5 @@ Much of this project was developed with AI assistance and has not undergone a co
 
 ## Version and license
 
-- Check the version with `python web_app.py --version` or `LosslessLens.exe --version` (prints `LosslessLens 0.3.0`); the app footer also shows `v0.3.0`. See the [changelog](CHANGELOG.md).
+- Check the version with `python web_app.py --version` or `LosslessLens.exe --version` (prints `LosslessLens 0.4.0`); the app footer also shows `v0.4.0`. See the [changelog](CHANGELOG.md).
 - Released under the [MIT License](LICENSE).
