@@ -101,3 +101,20 @@ test("R-4 section readout against the highlighted reference is localized", () =>
   }
   assert.equal(translate("基准：$1 专辑", "en"), "Reference: $1 专辑", "file names stay verbatim");
 });
+
+test("R-2 and R-7 grouped settings and unified compare limit text are localized", () => {
+  for (const source of [
+    "歌曲分析与筛查",
+    "图表对比",
+    "对比曲目上限",
+    "超过 10 首时曲线和图例会难以辨认，3D 渲染也可能变慢。",
+    "当前任务进行中，分析进程数暂不可改，其余前端设置仍可保存。",
+    "保存后立即生效（进程数对后续分析生效）。此偏好保存在当前浏览器。",
+    "批量分析不限数量 · 对比最多 10 首",
+    "对比最多 12 首，请减少勾选",
+    "设置已保存 · 4 个分析进程 · 可疑勾选阈值 ≥ 35 分 · 对比上限 12 首。"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+});

@@ -4,7 +4,6 @@ const $ = (id) => document.getElementById(id);
 const t = LensI18n.translate;
 const setText = LensI18n.text;
 LensI18n.init();
-const palette = ["#b8f078", "#68c8f2", "#d7a0ec", "#ffbd7a", "#ff849b", "#65dfcc", "#d7d99c", "#a4afff"];
 const colorscale = [[0, "#121725"], [.22, "#20334f"], [.45, "#286686"], [.65, "#37a6a2"], [.84, "#a8dd75"], [1, "#ffe59a"]];
 const state = {tracks: [], selected: new Set(), data: new Map(), errors: new Map(), displayed: [], mode: "2d", busy: false, cameraRevision: 0};
 state.reports = new Map();
@@ -13,7 +12,8 @@ state.activeIds = new Set();
 state.analysisWorkers = 1;
 state.settingsReady = false;
 state.settingsSaving = false;
-state.suspiciousThreshold = 35;
+state.suspiciousThreshold = LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT;
+state.compareLimit = LensSettings.COMPARE_LIMIT_DEFAULT;
 state.transferRunning = false;
 state.transferDone = false;
 state.stopRequested = false;
@@ -71,45 +71,62 @@ async function applyAnalysisWorkers(workers) {
   state.analysisWorkers = settings.analysis_workers;
   $("analysis-workers").value = String(state.analysisWorkers);
 }
+function updateCompareLimitWarning() {
+  $("compare-limit-warning").hidden = !LensSettings.shouldWarnCompareLimit($("compare-limit").value);
+}
 function updateSettingsControls() {
-  const disabled = !state.settingsReady || state.busy || state.settingsSaving;
-  $("open-settings").disabled = !state.settingsReady || state.settingsSaving;
-  for (const id of ["analysis-workers", "suspicious-threshold", "restore-settings", "save-settings"]) $(id).disabled = disabled;
+  const locked = !state.settingsReady || state.settingsSaving;
+  $("open-settings").disabled = locked;
+  $("analysis-workers").disabled = locked || state.busy;
+  for (const id of ["suspicious-threshold", "compare-limit", "restore-settings", "save-settings"]) $(id).disabled = locked;
   for (const id of ["close-settings", "cancel-settings"]) $(id).disabled = state.settingsSaving;
   setText($("save-settings"), state.settingsSaving ? "正在保存…" : "保存设置");
   setText($("settings-note"), state.settingsSaving ? "正在保存设置…" : state.busy
-    ? "当前任务进行中，完成后可调整进程数。"
-    : "保存后对后续分析生效。此偏好保存在当前浏览器。");
+    ? "当前任务进行中，分析进程数暂不可改，其余前端设置仍可保存。"
+    : "保存后立即生效（进程数对后续分析生效）。此偏好保存在当前浏览器。");
 }
 function openSettings() {
   $("analysis-workers").value = String(state.analysisWorkers);
   $("suspicious-threshold").value = String(state.suspiciousThreshold);
+  $("compare-limit").value = String(state.compareLimit);
+  updateCompareLimitWarning();
   $("settings-error").hidden = true;
   updateSettingsControls();
   $("settings-dialog").showModal();
 }
-async function saveAnalysisWorkers() {
-  if (state.busy || state.settingsSaving) return;
-  const workers = Number($("analysis-workers").value);
-  const threshold = Number($("suspicious-threshold").value);
+async function saveSettings() {
+  if (!state.settingsReady || state.settingsSaving) return;
+  const workers = state.busy ? state.analysisWorkers : Number($("analysis-workers").value);
+  const threshold = LensSettings.parseSuspiciousThreshold($("suspicious-threshold").value, null);
+  const compareLimit = LensSettings.parseCompareLimit($("compare-limit").value, null);
+  if (threshold === null || compareLimit === null) return;
+  const workersChanged = !state.busy && workers !== state.analysisWorkers;
   state.settingsSaving = true;
   $("settings-error").hidden = true;
-  setBusy(true);
+  if (workersChanged) setBusy(true);
+  else updateSettingsControls();
   try {
-    await applyAnalysisWorkers(workers);
+    if (workersChanged) await applyAnalysisWorkers(workers);
     state.suspiciousThreshold = threshold;
+    state.compareLimit = compareLimit;
     try {
-      localStorage.setItem("flac-analysis-workers", String(state.analysisWorkers));
+      if (workersChanged) localStorage.setItem("flac-analysis-workers", String(state.analysisWorkers));
       localStorage.setItem("flac-suspicious-threshold", String(state.suspiciousThreshold));
+      localStorage.setItem("flac-compare-limit", String(state.compareLimit));
     } catch { /* Optional preferences. */ }
     $("settings-dialog").close();
-    message(`设置已保存 · ${state.analysisWorkers} 个分析进程 · 可疑勾选阈值 ≥ ${state.suspiciousThreshold} 分。`);
+    updateSelection();
+    if (!state.busy || workersChanged) {
+      message(`设置已保存 · ${state.analysisWorkers} 个分析进程 · 可疑勾选阈值 ≥ ${state.suspiciousThreshold} 分 · 对比上限 ${state.compareLimit} 首。`);
+    }
   } catch (error) {
     setText($("settings-error"), error.message);
     $("settings-error").hidden = false;
+    $("settings-error").scrollIntoView({block: "nearest"});
   } finally {
     state.settingsSaving = false;
-    setBusy(false);
+    if (workersChanged) setBusy(false);
+    else updateSettingsControls();
     if (!$("settings-dialog").open) $("open-settings").focus();
   }
 }
@@ -136,13 +153,13 @@ function updateSelection() {
   setText($("select-suspicious"), `勾选可疑 · ≥ ${state.suspiciousThreshold} 分`);
   $("transfer-tracks").disabled = !selectedTracks.length;
   setText($("transfer-tracks"), `整理勾选${selectedTracks.length ? ` · ${selectedTracks.length} 首` : ""}`);
-  const max = state.mode === "2d" ? 4 : 8;
+  const max = state.compareLimit;
   setText($("selection-count"), `已选 ${selectedTracks.length} / ${state.tracks.length} 首`);
-  setText($("selection-help"), `批量分析不限数量 · ${state.mode.toUpperCase()} 对比最多 ${max} 首`);
+  setText($("selection-help"), `批量分析不限数量 · 对比最多 ${max} 首`);
   let compareBlocked = "";
   if (state.busy) compareBlocked = "任务进行中，完成后可生成对比";
   else if (!state.selected.size) compareBlocked = "先勾选要对比的曲目";
-  else if (state.selected.size > max) compareBlocked = state.mode === "2d" ? "2D 最多 4 首，可切到 3D 对比 8 首" : "3D 最多 8 首，请减少勾选";
+  else if (state.selected.size > max) compareBlocked = `对比最多 ${max} 首，请减少勾选`;
   $("compare").disabled = Boolean(compareBlocked);
   if (compareBlocked) LensI18n.attribute($("compare"), "title", compareBlocked);
   else $("compare").removeAttribute("title");
@@ -607,7 +624,7 @@ async function analyzeSelected() {
 async function compare() {
   if (state.busy || !state.selected.size) return;
   const ids = [...state.selected];
-  if (ids.length > (state.mode === "2d" ? 4 : 8)) return;
+  if (ids.length > state.compareLimit) return;
   setBusy(true);
   const results = new Array(ids.length);
   let completed = 0;
@@ -656,10 +673,6 @@ async function compare() {
 }
 function setMode(mode) {
   if (state.busy || state.mode === mode) return;
-  if (mode === "2d" && state.displayed.length > 4) {
-    message("请先点击「生成对比」更新为当前勾选的最多 4 首，再切换 2D。", "error");
-    return;
-  }
   state.mode = mode;
   state.cameraRevision++;
   for (const value of ["2d", "3d"]) {
@@ -693,7 +706,7 @@ function renderLegendAndSummary() {
     const hidden = state.hiddenIds.has(d.id);
     const item = element("div", "legend-item");
     item.dataset.trackId = d.id;
-    item.style.setProperty("--track-color", palette[i]);
+    item.style.setProperty("--track-color", LensSettings.trackPaletteColor(i));
     item.classList.toggle("is-hidden", hidden);
     item.classList.toggle("is-focused", d.id === state.focusId);
     item.classList.toggle("is-highlighted", d.id === state.highlightId);
@@ -723,7 +736,7 @@ function renderLegendAndSummary() {
     item.append(toggle, label);
     $("legend").append(item);
     const swatch = element("span", "swatch");
-    swatch.style.background = palette[i];
+    swatch.style.background = LensSettings.trackPaletteColor(i);
     const row = document.createElement("tr");
     const name = element("td", "", shortName(d.name, 48));
     name.prepend(swatch.cloneNode());
@@ -740,7 +753,7 @@ async function drawSpectrum(context) {
   const r = context.ranges;
   const is3d = context.mode === "3d";
   const traces = context.data.map((d, i) => {
-    const basic = {name: escapePlotText(shortName(d.name, 65)), meta: d.id, x: d.spectrum.frequency_khz, line: {color: palette[i], width: spectrumLineWidth(is3d)}, mode: "lines", connectgaps: false,
+    const basic = {name: escapePlotText(shortName(d.name, 65)), meta: d.id, x: d.spectrum.frequency_khz, line: {color: LensSettings.trackPaletteColor(i), width: spectrumLineWidth(is3d)}, mode: "lines", connectgaps: false,
       visible: state.hiddenIds.has(d.id) ? "legendonly" : true};
     // R-4: no hover label in 3D; hover events still drive the fallback when camera internals are missing.
     if (is3d) return {...basic, type: "scatter3d", y: d.spectrum.frequency_khz.map(() => i + 1), z: d.spectrum.relative_db, hoverinfo: "none"};
@@ -796,8 +809,7 @@ async function drawSpectrogram(context) {
   const layout = commonLayout(), traces = [];
   const timeTitle = r.relativeTime ? "Track progress (%)" : "Time (s)";
   const mobile = $("spectrogram-plot").clientWidth < 620;
-  const columns = mobile || count === 1 ? 1 : 2;
-  const rows = Math.ceil(count / columns);
+  const grid = LensSettings.spectrogramGridLayout(count, {mobile});
   const colorbar = {title: {text: "dB", side: "top"}, thickness: 9, len: .92, outlinewidth: 0, tickfont: {size: 9}, x: 1.015};
   if (is3d) {
     layout.scene = {xaxis: sceneAxis(timeTitle, [0, r.time]), yaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), zaxis: {...sceneAxis("曲目层", [.7, count + .35]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((_, i) => t(`曲目 ${i + 1}`))}, camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: 1.1, z: context.gap}, bgcolor: "#151c21"};
@@ -822,21 +834,17 @@ async function drawSpectrogram(context) {
         hoverinfo: "none", contours: {x: {highlight: false}, y: {highlight: false}, z: {highlight: false}}});
     } else {
       const suffix = i === 0 ? "" : String(i + 1);
-      const column = i % columns, row = Math.floor(i / columns);
-      const xGap = columns === 1 ? 0 : .06, yGap = rows === 1 ? 0 : .13; // U-10: no repeated axis titles in the gaps.
-      const width = (1 - xGap * (columns - 1)) / columns, height = (1 - yGap * (rows - 1)) / rows;
-      const x0 = column * (width + xGap), y1 = 1 - row * (height + yGap);
+      const cell = grid.cells[i];
       // U-10: axis titles only on the left column (y) and on the lowest subplot of each column (x).
-      const bottom = i + columns >= count;
-      layout[`xaxis${suffix}`] = {...axis(bottom ? timeTitle : "", [0, r.time]), domain: [x0, x0 + width], anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
-      layout[`yaxis${suffix}`] = {...axis(column === 0 ? "Frequency (kHz)" : "", [0, r.frequency]), domain: [y1 - height, y1], anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
-      layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: x0, y: y1 + (rows === 1 ? .045 : .026), xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: palette[i]}});
+      layout[`xaxis${suffix}`] = {...axis(cell.isBottom ? timeTitle : "", [0, r.time]), domain: cell.xDomain, anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
+      layout[`yaxis${suffix}`] = {...axis(cell.isLeft ? "Frequency (kHz)" : "", [0, r.frequency]), domain: cell.yDomain, anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
+      layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: cell.titleX, y: cell.titleY, xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: LensSettings.trackPaletteColor(i)}});
       traces.push({type: "heatmap", name, meta: d.id, x: times, y: s.frequency_khz, z: s.relative_db,
         xaxis: `x${suffix}`, yaxis: `y${suffix}`, coloraxis: "coloraxis", zsmooth: false, connectgaps: false, hoverongaps: false,
         hovertemplate: `%{x:.2f} ${r.relativeTime ? "%" : "s"}<br>%{y:.2f} kHz<br>%{z:.0f} dB<extra>${name}</extra>`});
     }
   });
-  $("spectrogram-plot").style.height = `${is3d ? 570 : rows * 250 + 70}px`;
+  $("spectrogram-plot").style.height = `${is3d ? 570 : grid.plotHeight}px`;
   setText($("spectrogram-caption"), is3d ? "Frequency — Time · 高度代表曲目层，颜色代表相对功率" : "Frequency — Time · 相同频率、时间范围与色阶");
   await Plotly.react("spectrogram-plot", traces, layout, plotConfig);
   if (is3d) trimFutureCamera("spectrogram-plot");
@@ -879,7 +887,7 @@ function trimFutureCamera(id) {
 }
 function trackColor(id) {
   const index = state.displayed.findIndex((d) => d.id === id);
-  return index >= 0 ? palette[index] : "var(--accent)";
+  return index >= 0 ? LensSettings.trackPaletteColor(index) : "var(--accent)";
 }
 // Click on a chart curve or legend item: always focus; Ctrl/Cmd/Shift also toggles the selection.
 function chartTrackClick(id, modifiers) {
@@ -1141,7 +1149,7 @@ function renderSectionReadout(section) {
   if (section.baseIndex < 0) nodes.push(element("span", "section-hint", "未选基准：指向一条曲线"));
   else {
     const base = element("span", "section-base", `基准：${shortName(nameOf(section.baseIndex), 24)}`);
-    base.style.setProperty("--track-color", palette[section.baseIndex]);
+    base.style.setProperty("--track-color", LensSettings.trackPaletteColor(section.baseIndex));
     base.title = nameOf(section.baseIndex);
     nodes.push(base);
     if (section.baseValue === null) nodes.push(element("span", "section-hint", "基准曲线在此频率无值（高于其 Nyquist），不作比较"));
@@ -1150,7 +1158,7 @@ function renderSectionReadout(section) {
   section.values.forEach((value, i) => {
     const kind = section.kinds[i];
     const cell = element("span", `section-track${value === null ? " is-missing" : ""}${i === section.baseIndex ? " is-base" : ""}`);
-    cell.style.setProperty("--track-color", palette[i]);
+    cell.style.setProperty("--track-color", LensSettings.trackPaletteColor(i));
     cell.title = nameOf(i);
     const db = element("span", "section-db", value === null ? "—" : `${value.toFixed(1)} dB`);
     if (value === null) LensI18n.attribute(db, "title", sectionState.curves[i] ? "高于 Nyquist" : "曲线已隐藏");
@@ -1323,12 +1331,16 @@ $("transfer-dialog").addEventListener("cancel", (event) => { if (state.transferR
 $("transfer-dialog").addEventListener("close", () => { ($("transfer-tracks").disabled ? $("search") : $("transfer-tracks")).focus(); });
 for (const id of ["transfer-target", "keep-structure", "operation-copy", "operation-move", "folder-mode"]) $(id).addEventListener("input", updateTransferPreview);
 $("open-settings").addEventListener("click", openSettings);
-$("settings-form").addEventListener("submit", (event) => { event.preventDefault(); saveAnalysisWorkers(); });
+$("settings-form").addEventListener("submit", (event) => { event.preventDefault(); saveSettings(); });
+$("compare-limit").addEventListener("input", updateCompareLimitWarning);
+$("compare-limit").addEventListener("change", updateCompareLimitWarning);
 for (const id of ["close-settings", "cancel-settings"]) $(id).addEventListener("click", () => $("settings-dialog").close());
 $("settings-dialog").addEventListener("cancel", (event) => { if (state.settingsSaving) event.preventDefault(); });
 $("restore-settings").addEventListener("click", () => {
-  $("analysis-workers").value = String(state.defaultAnalysisWorkers);
-  $("suspicious-threshold").value = "35";
+  if (!state.busy) $("analysis-workers").value = String(state.defaultAnalysisWorkers);
+  $("suspicious-threshold").value = String(LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT);
+  $("compare-limit").value = String(LensSettings.COMPARE_LIMIT_DEFAULT);
+  updateCompareLimitWarning();
 });
 $("stop-analysis").addEventListener("click", () => { state.analysisRun?.stop(); });
 $("close-report").addEventListener("click", () => $("report-dialog").close());
@@ -1352,10 +1364,15 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
     state.analysisWorkers = config.analysis_workers;
     try {
       const saved = localStorage.getItem("flac-suspicious-threshold");
-      const threshold = Number(saved);
-      if (saved !== null && Number.isInteger(threshold) && threshold >= 0 && threshold <= 100) state.suspiciousThreshold = threshold;
+      state.suspiciousThreshold = LensSettings.parseSuspiciousThreshold(saved, LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT);
+      const savedLimit = localStorage.getItem("flac-compare-limit");
+      state.compareLimit = LensSettings.parseCompareLimit(savedLimit, LensSettings.COMPARE_LIMIT_DEFAULT);
     } catch { /* Optional preference. */ }
     $("suspicious-threshold").value = String(state.suspiciousThreshold);
+    $("compare-limit").min = String(LensSettings.COMPARE_LIMIT_MIN);
+    $("compare-limit").max = String(LensSettings.COMPARE_LIMIT_MAX);
+    $("compare-limit").value = String(state.compareLimit);
+    updateCompareLimitWarning();
     state.defaultAnalysisWorkers = config.default_analysis_workers;
     setText($("analysis-workers-default"), `默认 ${state.defaultAnalysisWorkers} 个进程（根据 CPU 核心数，上限为 4）。可设置 1–${config.max_analysis_workers}。`);
     $("analysis-workers").max = String(config.max_analysis_workers);

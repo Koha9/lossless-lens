@@ -202,7 +202,7 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
 
     @app.get("/api/config")
     def config():
-        return {"default_folder": str(default_folder.resolve()), "max_2d": 4, "max_3d": 8,
+        return {"default_folder": str(default_folder.resolve()), "max_2d": 10, "max_3d": 10,
                 "analysis_workers": app.state.analysis_workers,
                 "default_analysis_workers": DEFAULT_ANALYSIS_WORKERS,
                 "max_analysis_workers": MAX_ANALYSIS_WORKERS,
@@ -394,7 +394,7 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
                                 cache.pop(old_key, None)
                         summaries[key] = {k: v for k, v in result.items() if k not in {"spectrum", "spectrogram"}}
                         cache[key] = result
-                        while len(cache) > 12:
+                        while len(cache) > 24:
                             cache.popitem(last=False)
                 future.set_result(result)
             result = future.result()
