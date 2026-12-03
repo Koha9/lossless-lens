@@ -90,7 +90,7 @@ h1 { font-size: 18px; letter-spacing: 0; margin: 0; }
 .settings select { padding: 5px 18px 5px 5px; min-height: 30px; max-width: 132px; }
 .status { min-height: 30px; padding: 5px 0; line-height: 1.5; font-size: 12px; }
 .three-controls { padding: 8px 0 0; gap: 10px; }
-.track-legend { margin: 0 0 8px; gap: 5px 14px; }
+.track-legend { margin: 0 0 8px; gap: 6px 8px; }
 .track-legend:empty { display: none; }
 .chart-panel { margin-bottom: 10px; }
 .panel-heading { padding: 10px 12px 0; gap: 8px; }
@@ -256,18 +256,57 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .track-row.is-focused:has(.track-selection input:checked) { box-shadow: inset 6px 0 0 var(--focus-color, var(--accent)), inset 0 0 0 1px var(--select-line); }
 .track-row.is-focused .track-name { font-weight: 600; color: #fff; }
 
-/* U-3: legend items. The swatch is the show/hide switch; the name focuses the track. */
-.track-legend .legend-item { gap: 2px; font-size: 11px; }
-.legend-toggle, .legend-label { background: transparent; color: inherit; padding: 2px 4px; min-height: 24px; }
-.legend-toggle { display: grid; place-items: center; width: 22px; padding: 0; }
-.legend-toggle .swatch { width: 11px; height: 11px; flex-basis: 11px; background: var(--track-color); border: 2px solid var(--track-color); }
-.legend-item.is-hidden .legend-toggle .swatch { background: transparent; }
-.legend-label { display: flex; align-items: center; gap: 6px; min-width: 0; border-bottom: 2px solid transparent; text-align: left; }
+/* U-3 / R-3 (v0.5.0): legend items. Eye toggle hides/shows the track across spectrum & spectrogram;
+   the label focuses the track (Ctrl/Shift toggles selection). */
+.track-legend .legend-item {
+  display: inline-flex; align-items: stretch; gap: 0; font-size: 11px;
+  border: 1px solid #2b383f; background: #131b20;
+}
+.track-legend .legend-item.is-hidden {
+  border-color: #263137; border-style: dashed; background: #10161a;
+}
+.track-legend .legend-item.is-highlighted { border-color: var(--track-color); }
+.legend-toggle, .legend-label { color: inherit; min-height: 24px; }
+.legend-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; padding: 0; flex: 0 0 auto;
+  background: #1a252c; color: var(--track-color); border-right: 1px solid #2b383f;
+}
+.legend-toggle svg { width: 15px; height: 15px; display: block; }
+.legend-toggle:hover:not(:disabled) { background: #23333d; filter: none; }
+.legend-item.is-hidden .legend-toggle {
+  background: #10161a; color: #67777c; border-right-color: #263137;
+}
+.legend-item.is-hidden .legend-toggle:hover:not(:disabled) { background: #1a252c; color: #c5d3ce; }
+.legend-label {
+  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 7px;
+  background: transparent; border-bottom: 2px solid transparent; text-align: left;
+}
+.legend-label .swatch {
+  width: 9px; height: 9px; flex: 0 0 9px;
+  background: var(--track-color); border: 1.5px solid var(--track-color);
+}
+.legend-item.is-hidden .legend-label .swatch { background: transparent; opacity: .45; }
 .legend-item.is-hidden .legend-name { opacity: .45; text-decoration: line-through; }
-.legend-item.is-highlighted .legend-label, .legend-label:hover { background: #1f292e; color: #fff; }
+.legend-item.is-hidden .legend-layer { opacity: .45; }
+.legend-item:not(.is-hidden) .legend-label:hover,
+.legend-item.is-highlighted .legend-label { background: #1f2b31; color: #fff; filter: none; }
+.legend-item.is-hidden .legend-label:hover { background: #161f24; color: #9eb0aa; filter: none; }
 .legend-item.is-focused .legend-label { border-bottom-color: var(--track-color); color: #fff; }
 .legend-layer { flex: 0 0 auto; padding: 0 4px; font-size: 10px; line-height: 15px; color: var(--track-color); border: 1px solid var(--track-color); font-variant-numeric: tabular-nums; }
-.legend-toggle:focus-visible, .legend-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.legend-show-all {
+  min-height: 26px; padding: 2px 9px; font-size: 11px;
+  color: var(--accent); border-color: #4b613d; background: #1b261e;
+}
+.legend-show-all:hover:not(:disabled) { background: #253529; border-color: var(--accent); filter: none; }
+.legend-toggle:focus-visible, .legend-label:focus-visible, .legend-show-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chart-hidden-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; min-height: 220px; padding: 28px 20px; margin: 12px;
+  border: 1px dashed #334248; background: #11171b; text-align: center;
+  color: var(--muted); font-size: 12px; line-height: 1.7;
+}
+.chart-hidden-empty p { margin: 0; max-width: 460px; }
 
 /* R-4: 3D frequency section readout and overlay. Section colors stay clear of the 8-track palette. */
 :root { --section-up: #ff3b3b; --section-down: #2f6dff; --section-flat: #8a9399; --section-base: #ffffff; }

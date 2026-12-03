@@ -22,7 +22,7 @@ state.libraryView = "tree";
 state.expandedFolders = new Set();
 state.selectionAnchor = null;
 state.focusId = null; // R-3: track focused from a chart or the legend.
-state.hiddenIds = new Set(); // U-3: tracks whose spectrum curve is hidden from the legend.
+state.hiddenIds = new Set(); // R-3: tracks hidden in both 2D/3D spectrum and spectrogram.
 state.highlightId = null; // U-3: track highlighted while hovering its legend item.
 state.infos = new Map(); // R-5: analysis `info` per track id, kept by both Analyze selected and Compare.
 state.lastClickedId = null; // R-5: last track clicked in the list; the info bar falls back to it.
@@ -294,11 +294,14 @@ async function executeTransfer() {
       state.data.delete(id);
       state.pending.delete(id);
       state.activeIds.delete(id);
+      state.hiddenIds.delete(id);
+      if (state.highlightId === id) state.highlightId = null;
       if (state.focusId === id) state.focusId = null;
       if (state.lastClickedId === id) state.lastClickedId = null;
     }
     state.tracks = state.tracks.filter((track) => !moved.has(track.id));
     state.displayed = state.displayed.filter((track) => !moved.has(track.id));
+    pruneHiddenIds(state.displayed.map((track) => track.id), state.hiddenIds);
     setText($("track-count"), state.tracks.length);
     const failed = response.results.filter((item) => !["copied", "moved"].includes(item.status)).length;
     const text = `${verb}完成 ${response.results.length - failed} 项 · 未完成 ${failed} 项`;
@@ -699,6 +702,21 @@ function ranges() {
     floor: -Number($("db-range").value), relativeTime: $("time-mode").value === "relative",
     time: $("time-mode").value === "relative" ? 100 : Math.max(...data.map((d) => d.info.duration_sec))};
 }
+function visibilityIcon(visible) {
+  const svg = svgNode("svg", {viewBox: "0 0 16 16", width: "15", height: "15", "aria-hidden": "true", focusable: "false"});
+  if (visible) {
+    svg.append(
+      svgNode("path", {d: "M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round"}),
+      svgNode("circle", {cx: "8", cy: "8", r: "2.1", fill: "currentColor"})
+    );
+  } else {
+    svg.append(
+      svgNode("path", {d: "M2.1 5.6C3.5 4.4 5.5 3.8 8 3.8c3.6 0 6 2.8 6.5 4.2-.4 1-1.3 2.1-2.5 3M9.8 11.9c-.6.2-1.2.3-1.8.3-3.6 0-6-2.8-6.5-4.2.3-.7.9-1.6 1.7-2.4", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round"}),
+      svgNode("path", {d: "M2.5 2.5l11 11", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round"})
+    );
+  }
+  return svg;
+}
 function renderLegendAndSummary() {
   $("legend").replaceChildren();
   $("summary-body").replaceChildren();
@@ -709,17 +727,18 @@ function renderLegendAndSummary() {
     item.style.setProperty("--track-color", LensSettings.trackPaletteColor(i));
     item.classList.toggle("is-hidden", hidden);
     item.classList.toggle("is-focused", d.id === state.focusId);
-    item.classList.toggle("is-highlighted", d.id === state.highlightId);
-    // The color swatch identifies the track and doubles as the show/hide switch for its curve.
+    item.classList.toggle("is-highlighted", !hidden && d.id === state.highlightId);
+    // R-3: dedicated visibility toggle controls both spectrum and spectrogram in 2D/3D.
     const toggle = element("button", "legend-toggle");
     toggle.type = "button";
     toggle.setAttribute("aria-pressed", String(!hidden));
-    LensI18n.attribute(toggle, "title", hidden ? "在频谱图中显示这条曲线" : "在频谱图中隐藏这条曲线");
-    LensI18n.attribute(toggle, "aria-label", `${hidden ? "显示曲线" : "隐藏曲线"}：${d.name}`);
-    toggle.append(element("span", "swatch"));
+    LensI18n.attribute(toggle, "title", hidden ? "在图表中显示此曲目" : "在图表中隐藏此曲目");
+    LensI18n.attribute(toggle, "aria-label", `${hidden ? "显示曲目" : "隐藏曲目"}：${d.name}`);
+    toggle.append(visibilityIcon(!hidden));
     toggle.addEventListener("click", () => toggleTrackCurve(d.id));
     const label = element("button", "legend-label");
     label.type = "button";
+    label.append(element("span", "swatch"));
     // 3D layer numbers are shown apart from the file name, which may carry its own number.
     if (state.mode === "3d") {
       const layer = element("span", "legend-layer", String(i + 1));
@@ -730,9 +749,15 @@ function renderLegendAndSummary() {
     LensI18n.attribute(label, "title", `${d.name} · 单击在文件列表中定位；Ctrl / Shift + 单击切换勾选`);
     label.addEventListener("mousedown", (event) => { if (event.shiftKey) event.preventDefault(); });
     label.addEventListener("click", (event) => chartTrackClick(d.id, event));
-    item.addEventListener("mouseenter", () => highlightTrack(d.id));
+    item.addEventListener("mouseenter", () => {
+      if (state.hiddenIds.has(d.id)) return;
+      highlightTrack(d.id);
+    });
     // R-4: back to the section base (sticky highlight) when there is one, else no highlight.
-    item.addEventListener("mouseleave", () => highlightTrack(sectionState.hoverId));
+    item.addEventListener("mouseleave", () => {
+      if (state.hiddenIds.has(d.id)) return;
+      highlightTrack(sectionState.hoverId);
+    });
     item.append(toggle, label);
     $("legend").append(item);
     const swatch = element("span", "swatch");
@@ -748,13 +773,20 @@ function renderLegendAndSummary() {
       element("td", "", d.summary.cutoff_hz ? `${(d.summary.cutoff_hz / 1000).toFixed(2)} kHz` : "未检测到"));
     $("summary-body").append(row);
   });
+  if (hiddenDisplayedCount(state.displayed, state.hiddenIds) > 0) {
+    const showAll = element("button", "secondary-button legend-show-all", "全部显示");
+    showAll.type = "button";
+    LensI18n.attribute(showAll, "title", "恢复显示全部隐藏曲目");
+    showAll.addEventListener("click", showAllDisplayedTracks);
+    $("legend").append(showAll);
+  }
 }
 async function drawSpectrum(context) {
   const r = context.ranges;
   const is3d = context.mode === "3d";
   const traces = context.data.map((d, i) => {
     const basic = {name: escapePlotText(shortName(d.name, 65)), meta: d.id, x: d.spectrum.frequency_khz, line: {color: LensSettings.trackPaletteColor(i), width: spectrumLineWidth(is3d)}, mode: "lines", connectgaps: false,
-      visible: state.hiddenIds.has(d.id) ? "legendonly" : true};
+      visible: state.hiddenIds.has(d.id) ? false : true};
     // R-4: no hover label in 3D; hover events still drive the fallback when camera internals are missing.
     if (is3d) return {...basic, type: "scatter3d", y: d.spectrum.frequency_khz.map(() => i + 1), z: d.spectrum.relative_db, hoverinfo: "none"};
     return {...basic, type: "scatter", y: d.spectrum.relative_db, hovertemplate: "%{x:.3f} kHz<br>%{y:.1f} dB<extra>%{fullData.name}</extra>"};
@@ -809,43 +841,46 @@ async function drawSpectrogram(context) {
   const layout = commonLayout(), traces = [];
   const timeTitle = r.relativeTime ? "Track progress (%)" : "Time (s)";
   const mobile = $("spectrogram-plot").clientWidth < 620;
-  const grid = LensSettings.spectrogramGridLayout(count, {mobile});
+  const visibleItems = is3d ? null : visibleDisplayedTracks(context.data, state.hiddenIds);
+  const grid = is3d ? null : LensSettings.spectrogramGridLayout(visibleItems.length, {mobile});
   const colorbar = {title: {text: "dB", side: "top"}, thickness: 9, len: .92, outlinewidth: 0, tickfont: {size: 9}, x: 1.015};
   if (is3d) {
+    const colorbarIndex = firstVisibleTrackIndex(context.data, state.hiddenIds);
     layout.scene = {xaxis: sceneAxis(timeTitle, [0, r.time]), yaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), zaxis: {...sceneAxis("曲目层", [.7, count + .35]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((_, i) => t(`曲目 ${i + 1}`))}, camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: 1.1, z: context.gap}, bgcolor: "#151c21"};
     layout.margin = {l: 10, r: 55, t: 10, b: 15};
+    context.data.forEach((d, i) => {
+      const s = reduceHeatmap(d);
+      const times = s.time_sec.map((v) => r.relativeTime ? v / d.info.duration_sec * 100 : v);
+      const name = escapePlotText(shortName(d.name, 60));
+      traces.push({type: "surface", name, meta: d.id, visible: !state.hiddenIds.has(d.id), x: times, y: s.frequency_khz,
+        z: s.relative_db.map((row) => row.map((v) => v === null ? null : i + 1)), surfacecolor: s.relative_db,
+        colorscale, cmin: r.floor, cmax: 0, showscale: i === colorbarIndex, colorbar,
+        opacity: context.opacity, connectgaps: false,
+        lighting: {ambient: 1, diffuse: 0, specular: 0, roughness: 1, fresnel: 0},
+        // R-4: no hover label or pointer-following contour lines in 3D; clicks still focus the track.
+        hoverinfo: "none", contours: {x: {highlight: false}, y: {highlight: false}, z: {highlight: false}}});
+    });
   } else {
     layout.annotations = [];
     layout.margin = {l: 60, r: 66, t: 45, b: 55};
     layout.coloraxis = {colorscale, cmin: r.floor, cmax: 0, colorbar};
     layout.dragmode = "pan";
-  }
-  context.data.forEach((d, i) => {
-    const s = is3d ? reduceHeatmap(d) : d.spectrogram;
-    const times = s.time_sec.map((v) => r.relativeTime ? v / d.info.duration_sec * 100 : v);
-    const name = escapePlotText(shortName(d.name, 60));
-    if (is3d) {
-      traces.push({type: "surface", name, meta: d.id, x: times, y: s.frequency_khz,
-        z: s.relative_db.map((row) => row.map((v) => v === null ? null : i + 1)), surfacecolor: s.relative_db,
-        colorscale, cmin: r.floor, cmax: 0, showscale: i === 0, colorbar,
-        opacity: context.opacity, connectgaps: false,
-        lighting: {ambient: 1, diffuse: 0, specular: 0, roughness: 1, fresnel: 0},
-        // R-4: no hover label or pointer-following contour lines in 3D; clicks still focus the track.
-        hoverinfo: "none", contours: {x: {highlight: false}, y: {highlight: false}, z: {highlight: false}}});
-    } else {
-      const suffix = i === 0 ? "" : String(i + 1);
-      const cell = grid.cells[i];
+    visibleItems.forEach(({track: d, index: origIndex}, vIdx) => {
+      const s = d.spectrogram;
+      const times = s.time_sec.map((v) => r.relativeTime ? v / d.info.duration_sec * 100 : v);
+      const name = escapePlotText(shortName(d.name, 60));
+      const suffix = vIdx === 0 ? "" : String(vIdx + 1);
+      const cell = grid.cells[vIdx];
       // U-10: axis titles only on the left column (y) and on the lowest subplot of each column (x).
-      layout[`xaxis${suffix}`] = {...axis(cell.isBottom ? timeTitle : "", [0, r.time]), domain: cell.xDomain, anchor: `y${suffix}`, ...(i ? {matches: "x"} : {})};
-      layout[`yaxis${suffix}`] = {...axis(cell.isLeft ? "Frequency (kHz)" : "", [0, r.frequency]), domain: cell.yDomain, anchor: `x${suffix}`, ...(i ? {matches: "y"} : {})};
-      layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: cell.titleX, y: cell.titleY, xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: LensSettings.trackPaletteColor(i)}});
+      layout[`xaxis${suffix}`] = {...axis(cell.isBottom ? timeTitle : "", [0, r.time]), domain: cell.xDomain, anchor: `y${suffix}`, ...(vIdx ? {matches: "x"} : {})};
+      layout[`yaxis${suffix}`] = {...axis(cell.isLeft ? "Frequency (kHz)" : "", [0, r.frequency]), domain: cell.yDomain, anchor: `x${suffix}`, ...(vIdx ? {matches: "y"} : {})};
+      layout.annotations.push({text: escapePlotText(shortName(d.name, mobile ? 36 : 32)), x: cell.titleX, y: cell.titleY, xref: "paper", yref: "paper", xanchor: "left", yanchor: "bottom", showarrow: false, font: {size: 10, color: LensSettings.trackPaletteColor(origIndex)}});
       traces.push({type: "heatmap", name, meta: d.id, x: times, y: s.frequency_khz, z: s.relative_db,
         xaxis: `x${suffix}`, yaxis: `y${suffix}`, coloraxis: "coloraxis", zsmooth: false, connectgaps: false, hoverongaps: false,
         hovertemplate: `%{x:.2f} ${r.relativeTime ? "%" : "s"}<br>%{y:.2f} kHz<br>%{z:.0f} dB<extra>${name}</extra>`});
-    }
-  });
+    });
+  }
   $("spectrogram-plot").style.height = `${is3d ? 570 : grid.plotHeight}px`;
-  setText($("spectrogram-caption"), is3d ? "Frequency — Time · 高度代表曲目层，颜色代表相对功率" : "Frequency — Time · 相同频率、时间范围与色阶");
   await Plotly.react("spectrogram-plot", traces, layout, plotConfig);
   if (is3d) trimFutureCamera("spectrogram-plot");
   bindChartClicks("spectrogram-plot");
@@ -919,18 +954,36 @@ function reportHiddenFocus() {
     focusHint = null;
   }
 }
-// U-3: legend switch hides or shows one spectrum curve; the spectrogram is unchanged.
+// R-3 (v0.5.0): legend switch hides or shows one track across both 2D/3D spectrum and spectrogram.
 function toggleTrackCurve(id) {
-  if (state.hiddenIds.has(id)) state.hiddenIds.delete(id);
-  else state.hiddenIds.add(id);
+  if (state.hiddenIds.has(id)) {
+    state.hiddenIds.delete(id);
+  } else {
+    state.hiddenIds.add(id);
+    if (state.highlightId === id) state.highlightId = null;
+    if (sectionState.hoverId === id || sectionState.ids[sectionState.baseIndex] === id) {
+      sectionState.hoverId = null;
+      sectionState.baseIndex = -1;
+      sectionState.key = null;
+      sectionState.section = null;
+      sectionState.fallbackPick = null;
+    }
+  }
+  scheduleRender().catch(renderError);
+}
+function showAllDisplayedTracks() {
+  if (!state.hiddenIds.size) return;
+  state.hiddenIds.clear();
   scheduleRender().catch(renderError);
 }
 function spectrumLineWidth(is3d) { return is3d ? 3 : 1.5; }
-// Reusable highlight: emphasises one track in the legend and on the 2D/3D spectrum
-// (thicker line, other lines faded). highlightTrack(null) restores everything.
+// Reusable highlight: emphasises one visible track in the legend and on the 2D/3D spectrum
+// (thicker line, other lines faded). Hidden or missing tracks resolve to null so visible curves
+// are never dimmed. highlightTrack(null) restores everything.
 function highlightTrack(id) {
-  if (state.highlightId === (id ?? null)) return;
-  state.highlightId = id ?? null;
+  const next = effectiveHighlightId(id, state.displayed.map((d) => d.id), state.hiddenIds);
+  if (state.highlightId === next) return;
+  state.highlightId = next;
   for (const item of $("legend").querySelectorAll(".legend-item")) item.classList.toggle("is-highlighted", item.dataset.trackId === state.highlightId);
   applySpectrumHighlight();
 }
@@ -939,7 +992,8 @@ function applySpectrumHighlight() {
   if (!plot.data?.length) return;
   const indices = plot.data.map((_, i) => i);
   const ids = plot.data.map((trace) => trace.meta);
-  const {widths, opacities} = highlightStyles(ids, state.highlightId, spectrumLineWidth(state.mode === "3d"));
+  const activeId = effectiveHighlightId(state.highlightId, ids, state.hiddenIds);
+  const {widths, opacities} = highlightStyles(ids, activeId, spectrumLineWidth(state.mode === "3d"));
   const is3d = state.mode === "3d";
   Plotly.restyle(plot, {"line.width": widths, opacity: opacities}, indices).catch(() => {}).finally(() => {
     if (is3d) trimFutureCamera("spectrum-plot");
@@ -1056,8 +1110,11 @@ function sectionFrame() {
 }
 // The base curve is highlighted through the shared legend highlight (R-3 / U-3).
 function setSectionBase(index) {
-  sectionState.baseIndex = index;
-  const id = index >= 0 ? sectionState.ids[index] ?? null : null;
+  const candidateId = index >= 0 ? sectionState.ids[index] ?? null : null;
+  const valid = index >= 0 && Boolean(sectionState.curves[index]) && Boolean(candidateId) && !state.hiddenIds.has(candidateId);
+  const nextIndex = valid ? index : -1;
+  sectionState.baseIndex = nextIndex;
+  const id = valid ? candidateId : null;
   if (sectionState.hoverId === id) return;
   const previous = sectionState.hoverId;
   sectionState.hoverId = id;
@@ -1227,6 +1284,23 @@ function bindSpectrumSection() {
     if (pick && Math.hypot(event.clientX - pick.x, event.clientY - pick.y) <= SECTION_HIT_PX) chartTrackClick(pick.id, event);
   });
 }
+function purgeCharts() {
+  prepareSection(null);
+  for (const id of ["spectrum-plot", "spectrogram-plot"]) {
+    Plotly.purge(id);
+    $(id).lensClickBound = false;
+    $(id).lensSectionBound = false;
+  }
+}
+function updateExportButtons() {
+  const noVisible = !state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds);
+  for (const id of ["export-spectrum", "export-spectrogram"]) {
+    const button = $(id);
+    button.disabled = noVisible;
+    if (noVisible && state.displayed.length) LensI18n.attribute(button, "title", "当前图表曲目已全部隐藏，无法导出");
+    else button.removeAttribute("title");
+  }
+}
 async function scheduleRender() {
   renderPending = true;
   if (renderPromise) return renderPromise;
@@ -1235,20 +1309,25 @@ async function scheduleRender() {
     while (renderPending) {
       renderPending = false;
       const hasData = state.displayed.length > 0;
+      const allHidden = allTracksHidden(state.displayed, state.hiddenIds);
       $("charts").hidden = !hasData;
       $("empty-state").hidden = hasData;
+      $("spectrum-stage").hidden = !hasData || allHidden;
+      $("spectrum-empty").hidden = !hasData || !allHidden;
+      $("spectrogram-plot").hidden = !hasData || allHidden;
+      $("spectrogram-empty").hidden = !hasData || !allHidden;
+      setText($("spectrogram-caption"), state.mode === "3d"
+        ? "Frequency — Time · 高度代表曲目层，颜色代表相对功率"
+        : "Frequency — Time · 相同频率、时间范围与色阶");
       renderLegendAndSummary();
-      if (hasData) {
+      updateExportButtons();
+      if (hasData && !allHidden) {
         const context = {data: [...state.displayed], mode: state.mode,
           ranges: ranges(), gap: Number($("layer-gap").value), opacity: Number($("opacity").value)};
         await drawSpectrum(context);
         await drawSpectrogram(context);
       } else {
-        for (const id of ["spectrum-plot", "spectrogram-plot"]) {
-          Plotly.purge(id);
-          $(id).lensClickBound = false;
-          $(id).lensSectionBound = false;
-        }
+        purgeCharts();
       }
     }
   }).finally(() => { renderPromise = null; });
@@ -1256,11 +1335,13 @@ async function scheduleRender() {
 }
 function renderError(error) { message(`图表渲染失败：${error.message}。请尝试切换 2D。`, "error"); }
 async function exportChart(id, filename) {
+  if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
   const button = id === "spectrum-plot" ? $("export-spectrum") : $("export-spectrogram");
   button.disabled = true;
   setText(button, "生成 PNG…");
   try {
     if (renderPromise) await renderPromise;
+    if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
     const plot = $(id);
     // Export an independent figure with identifying legends. The live camera
     // and zoom are retained, and the user's active plot is not changed.
@@ -1278,7 +1359,7 @@ async function exportChart(id, filename) {
     setText($("export-title"), `${id === "spectrum-plot" ? "频谱" : "时频图"} · PNG 预览`);
     $("export-dialog").showModal();
   } catch (error) { message(`导出失败：${error.message}`, "error"); }
-  finally { button.disabled = false; setText(button, "导出 PNG ↓"); }
+  finally { setText(button, "导出 PNG ↓"); updateExportButtons(); }
 }
 $("interface-language").addEventListener("change", () => {
   LensI18n.setLanguage($("interface-language").value);
@@ -1353,6 +1434,9 @@ for (const id of ["frequency-limit", "db-range", "time-mode", "layer-gap", "opac
 $("reset-camera").addEventListener("click", () => { state.cameraRevision++; scheduleRender().catch(renderError); });
 $("export-spectrum").addEventListener("click", () => exportChart("spectrum-plot", `flac-spectrum-${state.mode}`));
 $("export-spectrogram").addEventListener("click", () => exportChart("spectrogram-plot", `flac-spectrogram-${state.mode}`));
+for (const button of document.querySelectorAll(".chart-hidden-empty .legend-show-all")) {
+  button.addEventListener("click", showAllDisplayedTracks);
+}
 $("close-export").addEventListener("click", () => $("export-dialog").close());
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => scheduleRender().catch(renderError), 180); });
