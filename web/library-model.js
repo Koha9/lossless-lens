@@ -144,5 +144,49 @@ function summarizeResults(results) {
   return {status, score: worst?.score ?? null,
     label: `已分析 ${completed.length}/${results.length}${suspicious ? ` · 可疑 ${suspicious}` : ""}${worst ? ` · 最高 ${worst.score}` : ""}${failures ? ` · 失败 ${failures}` : ""}${pending ? " · 分析中" : ""}`};
 }
+// R-3 (v0.5.0): shared visibility helpers for 2D/3D spectrum and spectrogram charts.
+function asHiddenSet(hiddenIds) {
+  if (hiddenIds instanceof Set) return hiddenIds;
+  return hiddenIds ? new Set(hiddenIds) : new Set();
+}
+function visibleDisplayedTracks(displayed, hiddenIds) {
+  const hidden = asHiddenSet(hiddenIds);
+  const visible = [];
+  if (!Array.isArray(displayed)) return visible;
+  displayed.forEach((track, index) => {
+    if (!hidden.has(track.id)) visible.push({track, index});
+  });
+  return visible;
+}
+function firstVisibleTrackIndex(displayed, hiddenIds) {
+  const hidden = asHiddenSet(hiddenIds);
+  if (!Array.isArray(displayed)) return -1;
+  for (let i = 0; i < displayed.length; i++) {
+    if (!hidden.has(displayed[i].id)) return i;
+  }
+  return -1;
+}
+function allTracksHidden(displayed, hiddenIds) {
+  return Array.isArray(displayed) && displayed.length > 0 && firstVisibleTrackIndex(displayed, hiddenIds) < 0;
+}
+function hiddenDisplayedCount(displayed, hiddenIds) {
+  const hidden = asHiddenSet(hiddenIds);
+  if (!Array.isArray(displayed)) return 0;
+  let count = 0;
+  for (const track of displayed) if (hidden.has(track.id)) count++;
+  return count;
+}
+function effectiveHighlightId(highlightId, displayedIds, hiddenIds) {
+  if (highlightId == null) return null;
+  const hidden = asHiddenSet(hiddenIds);
+  if (hidden.has(highlightId)) return null;
+  return Array.isArray(displayedIds) && displayedIds.includes(highlightId) ? highlightId : null;
+}
+function pruneHiddenIds(displayedIds, hiddenIds) {
+  if (!(hiddenIds instanceof Set)) return;
+  const valid = new Set(displayedIds || []);
+  for (const id of [...hiddenIds]) if (!valid.has(id)) hiddenIds.delete(id);
+}
 if (typeof module !== "undefined") module.exports = {selectionSummary, toggleSelection, shiftRangeIds, applyTrackClick, folderKeysFor, trackMatchesQuery, applyChartClick, highlightStyles, clearSelection, invertSelection, meetsSuspiciousThreshold, resultLabel, summarizeResults,
-  averageKbps, formatKbps, formatSize, formatDuration, formatBitDepth, formatSampleRate, channelLabel, codecLabel, trackInfoFields};
+  averageKbps, formatKbps, formatSize, formatDuration, formatBitDepth, formatSampleRate, channelLabel, codecLabel, trackInfoFields,
+  visibleDisplayedTracks, firstVisibleTrackIndex, allTracksHidden, hiddenDisplayedCount, effectiveHighlightId, pruneHiddenIds};

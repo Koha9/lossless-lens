@@ -71,7 +71,8 @@ test("classic browser script exposes the same pure API without DOM or Node globa
   const context = vm.createContext({});
   vm.runInContext(readFileSync(require.resolve("../web/library-model.js"), "utf8"), context);
   for (const name of ["clearSelection", "invertSelection", "selectionSummary", "toggleSelection", "shiftRangeIds", "applyTrackClick",
-    "meetsSuspiciousThreshold", "resultLabel", "summarizeResults"]) {
+    "meetsSuspiciousThreshold", "resultLabel", "summarizeResults",
+    "visibleDisplayedTracks", "firstVisibleTrackIndex", "allTracksHidden", "hiddenDisplayedCount", "effectiveHighlightId", "pruneHiddenIds"]) {
     assert.equal(typeof context[name], "function", name);
   }
   const selected = new Set(["a"]);
@@ -321,4 +322,87 @@ test("R-5 track information labels are localized", () => {
   }
   assert.equal(translate("平均 128 kbps", "en"), "avg 128 kbps");
   assert.equal(translate("6 声道", "en"), "6 channels");
+});
+
+test("v0.5.0 R-3 visibleDisplayedTracks filters hidden items while preserving original indices", () => {
+  const {visibleDisplayedTracks} = require("../web/library-model.js");
+  const displayed = [{id: "t0", name: "A"}, {id: "t1", name: "B"}, {id: "t2", name: "C"}, {id: "t3", name: "D"}];
+  assert.deepEqual(visibleDisplayedTracks(displayed, new Set()), [
+    {track: displayed[0], index: 0},
+    {track: displayed[1], index: 1},
+    {track: displayed[2], index: 2},
+    {track: displayed[3], index: 3}
+  ]);
+  assert.deepEqual(visibleDisplayedTracks(displayed, new Set(["t0", "t2"])), [
+    {track: displayed[1], index: 1},
+    {track: displayed[3], index: 3}
+  ]);
+  assert.deepEqual(visibleDisplayedTracks(displayed, new Set(["t0", "t1", "t2", "t3"])), []);
+  assert.deepEqual(visibleDisplayedTracks(displayed, null), [
+    {track: displayed[0], index: 0},
+    {track: displayed[1], index: 1},
+    {track: displayed[2], index: 2},
+    {track: displayed[3], index: 3}
+  ]);
+  assert.deepEqual(visibleDisplayedTracks([], new Set(["t0"])), []);
+});
+
+test("v0.5.0 R-3 firstVisibleTrackIndex moves 3D colorbar anchor when first track is hidden and returns -1 when all hidden", () => {
+  const {firstVisibleTrackIndex, allTracksHidden, hiddenDisplayedCount} = require("../web/library-model.js");
+  const displayed = [{id: "a"}, {id: "b"}, {id: "c"}];
+  assert.equal(firstVisibleTrackIndex(displayed, new Set()), 0);
+  assert.equal(allTracksHidden(displayed, new Set()), false);
+  assert.equal(hiddenDisplayedCount(displayed, new Set()), 0);
+
+  // Hiding the first track transfers the 3D colorbar to index 1.
+  assert.equal(firstVisibleTrackIndex(displayed, new Set(["a"])), 1);
+  assert.equal(allTracksHidden(displayed, new Set(["a"])), false);
+  assert.equal(hiddenDisplayedCount(displayed, new Set(["a"])), 1);
+
+  // Hiding tracks 0 and 1 transfers the 3D colorbar to index 2.
+  assert.equal(firstVisibleTrackIndex(displayed, new Set(["a", "b"])), 2);
+  assert.equal(allTracksHidden(displayed, new Set(["a", "b"])), false);
+  assert.equal(hiddenDisplayedCount(displayed, new Set(["a", "b"])), 2);
+
+  // Hiding all displayed tracks returns -1 and triggers the all-hidden empty state.
+  assert.equal(firstVisibleTrackIndex(displayed, new Set(["a", "b", "c"])), -1);
+  assert.equal(allTracksHidden(displayed, new Set(["a", "b", "c"])), true);
+  assert.equal(hiddenDisplayedCount(displayed, new Set(["a", "b", "c", "stale"])), 3);
+
+  // Empty displayed list is not considered all-hidden.
+  assert.equal(firstVisibleTrackIndex([], new Set()), -1);
+  assert.equal(allTracksHidden([], new Set()), false);
+  assert.equal(allTracksHidden([], new Set(["a"])), false);
+  assert.equal(hiddenDisplayedCount([], new Set(["a"])), 0);
+});
+
+test("v0.5.0 R-3 effectiveHighlightId ignores hidden or missing tracks and prevents dimming visible curves", () => {
+  const {effectiveHighlightId, highlightStyles} = require("../web/library-model.js");
+  const ids = ["a", "b", "c"];
+  const hidden = new Set(["a"]);
+  assert.equal(effectiveHighlightId("a", ids, hidden), null);
+  assert.equal(effectiveHighlightId("b", ids, hidden), "b");
+  assert.equal(effectiveHighlightId("missing", ids, hidden), null);
+  assert.equal(effectiveHighlightId(null, ids, hidden), null);
+
+  // Hovering a hidden legend item resolves to null so visible traces stay at full opacity.
+  assert.deepEqual(highlightStyles(ids, effectiveHighlightId("a", ids, hidden), 1.5), {
+    widths: [1.5, 1.5, 1.5],
+    opacities: [1, 1, 1]
+  });
+  assert.deepEqual(highlightStyles(ids, effectiveHighlightId("b", ids, hidden), 1.5), {
+    widths: [1.5, 3.3000000000000003, 1.5],
+    opacities: [.22, 1, .22]
+  });
+});
+
+test("v0.5.0 R-3 pruneHiddenIds removes deleted track IDs in place while keeping remaining hidden IDs", () => {
+  const {pruneHiddenIds} = require("../web/library-model.js");
+  const hidden = new Set(["a", "b", "removed"]);
+  const alias = hidden;
+  pruneHiddenIds(["a", "c"], hidden);
+  assert.strictEqual(hidden, alias);
+  assert.deepEqual(hidden, new Set(["a"]));
+  pruneHiddenIds([], hidden);
+  assert.equal(hidden.size, 0);
 });

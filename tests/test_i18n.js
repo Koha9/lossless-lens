@@ -118,3 +118,22 @@ test("R-2 and R-7 grouped settings and unified compare limit text are localized"
     assert.equal(translate(source, "zh-CN"), source);
   }
 });
+
+test("v0.5.0 R-3 legend visibility toggles, show-all button and all-hidden empty state are localized", () => {
+  for (const source of [
+    "在图表中显示此曲目",
+    "在图表中隐藏此曲目",
+    "显示曲目：01 Intro.flac",
+    "隐藏曲目：01 Intro.flac",
+    "全部显示",
+    "恢复显示全部隐藏曲目",
+    "当前图表曲目已全部隐藏，点击上方图例开关或「全部显示」恢复。",
+    "当前图表曲目已全部隐藏，无法导出"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("隐藏曲目：$1 专辑.flac", "en"), "Hide track: $1 专辑.flac", "file names stay verbatim");
+  assert.equal(translate("显示曲目：$1 专辑.flac", "en"), "Show track: $1 专辑.flac", "file names stay verbatim");
+  assert.equal(translate("全部显示", "en"), "Show all");
+});
