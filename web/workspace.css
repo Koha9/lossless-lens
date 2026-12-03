@@ -9,14 +9,14 @@ body { overflow: hidden; }
 .brand-mark { transform: scale(.7); margin-right: 0; }
 .brand-tag { font-size: 10px; letter-spacing: 1px; }
 .workspace {
-  grid-template-columns: clamp(380px, 33vw, 560px) minmax(0, 1fr);
+  grid-template-columns: var(--library-width, clamp(380px, 33vw, 560px)) 6px minmax(0, 1fr);
   height: calc(100vh - var(--topbar-height));
   height: calc(100dvh - var(--topbar-height));
   min-height: 0;
 }
 .library {
   position: static; height: 100%; min-height: 0; max-height: none;
-  min-width: 0; padding: 10px 10px 0; overflow: hidden;
+  min-width: 0; padding: 10px 10px 0; overflow: hidden; border-right: 0;
 }
 .library > :not(.track-list) { flex-shrink: 0; }
 .library-head { margin-bottom: 8px; }
@@ -118,7 +118,7 @@ th, td { padding: 7px 9px; font-size: 11px; }
 .export-actions { padding: 10px 14px; }
 
 @media (max-width: 1050px) and (min-width: 781px) {
-  .workspace { grid-template-columns: 360px minmax(0, 1fr); }
+  .workspace { grid-template-columns: var(--library-width, 360px) 6px minmax(0, 1fr); }
   main { padding: 10px; }
   .settings { flex-basis: 100%; justify-content: flex-start; }
 }
@@ -130,6 +130,7 @@ th, td { padding: 7px 9px; font-size: 11px; }
 @media (max-width: 780px) {
   body { overflow: auto; }
   .workspace { display: block; height: auto; }
+  .splitter-vertical { display: none; }
   .library {
     height: calc(100vh - var(--topbar-height));
     height: calc(100dvh - var(--topbar-height));
@@ -225,6 +226,12 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .settings-group-actions {
   display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   margin-top: 12px; padding-top: 10px; border-top: 1px solid #202a2f;
+}
+.settings-layout-actions {
+  margin-top: 0; padding-top: 0; border-top: 0; justify-content: space-between;
+}
+.settings-layout-feedback {
+  font-size: 12px; color: var(--accent); min-height: 18px;
 }
 @media (max-width: 480px) {
   .settings-color-grid { grid-template-columns: 1fr; }
@@ -455,4 +462,83 @@ html[lang="en"] .panel-heading h2 span { display: none; }
   .toolbar .settings { margin-left: 0; }
   .panel-heading .track-legend { order: 3; flex-basis: 100%; justify-content: flex-start; }
   .panel-heading .panel-title { flex: 1 1 0; min-width: 0; }
+}
+
+/* R-1 (v0.5.0): resizable pane and chart boundaries (sharp dark theme, accessible focus & drag states). */
+.splitter {
+  position: relative;
+  flex-shrink: 0;
+  background: #12181c;
+  user-select: none;
+  touch-action: none;
+  transition: background .12s, border-color .12s;
+}
+.splitter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: #3d4b50;
+  transition: background .12s;
+}
+.splitter-vertical {
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid #1c2429;
+}
+.splitter-vertical::after {
+  width: 2px;
+  height: 36px;
+}
+.splitter-horizontal {
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+  border-top: 1px solid #202a2f;
+  border-bottom: 1px solid #1b2429;
+}
+.splitter-horizontal::after {
+  width: 44px;
+  height: 2px;
+}
+.splitter:hover,
+.splitter.is-dragging {
+  background: #1c272c;
+}
+.splitter:hover::after,
+.splitter:focus-visible::after,
+.splitter.is-dragging::after {
+  background: var(--accent);
+}
+.splitter-vertical:hover,
+.splitter-vertical.is-dragging {
+  border-left-color: #4f6644;
+  border-right-color: #4f6644;
+}
+.splitter-horizontal:hover,
+.splitter-horizontal.is-dragging {
+  border-top-color: #4f6644;
+  border-bottom-color: #4f6644;
+}
+.splitter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #1c272c;
+}
+body.is-resizing-col,
+body.is-resizing-col * {
+  user-select: none !important;
+  cursor: col-resize !important;
+}
+body.is-resizing-row,
+body.is-resizing-row * {
+  user-select: none !important;
+  cursor: row-resize !important;
+}
+body.is-resizing-col .js-plotly-plot,
+body.is-resizing-row .js-plotly-plot {
+  pointer-events: none;
 }

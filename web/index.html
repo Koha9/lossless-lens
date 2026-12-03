@@ -14,6 +14,7 @@
   <script defer src="/static/analysis-queue.js"></script>
   <script defer src="/static/section-model.js"></script>
   <script defer src="/static/settings-model.js"></script>
+  <script defer src="/static/layout-resizer.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -42,6 +43,7 @@
       <div id="focus-info" class="focus-info" aria-label="曲目信息" hidden><span id="focus-info-name" class="focus-info-name"></span><span id="focus-info-fields" class="info-fields"></span></div>
       <div class="library-footer"><button id="analyze-selected" class="primary-button" disabled>分析所选</button><button id="stop-analysis" class="secondary-button" hidden>停止后续分析</button><button id="compare" class="secondary-button compare-button" disabled>生成对比 <span aria-hidden="true">↗</span></button><p id="selection-help">批量分析不限数量 · 对比最多 10 首</p></div>
     </aside>
+    <div id="splitter-library" class="splitter splitter-vertical" role="separator" aria-orientation="vertical" tabindex="0" aria-label="调节左侧曲库宽度（拖拽调大小，双击恢复默认）" title="拖拽调节左侧曲库宽度，双击恢复默认"></div>
     <main>
       <section class="toolbar" aria-label="对比设置">
         <h1>频谱分析工作台</h1>
@@ -53,8 +55,8 @@
       <div id="analysis-progress" class="analysis-progress" hidden><progress id="analysis-meter" value="0" max="1" aria-label="批量分析进度"></progress><details id="analysis-details"><summary>分析进度详情</summary><ul id="analysis-active" aria-label="正在处理的全部曲目"></ul><p>仅显示请求处理状态，不提供单文件百分比。</p></details></div>
       <div id="empty-state" class="empty-state"><h2>选择曲目后开始分析</h2><p>左侧勾选文件或文件夹 → 分析所选；选择少量曲目 → 生成对比。<br>分析状态直接显示在目录树中，点击「详情」查看依据。</p></div>
       <div id="charts" hidden>
-        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">01</span><div><h2>频率响应 <span>Frequency spectrum</span></h2><p>Relative magnitude — Frequency · 全曲平均功率，峰值归一化</p></div></div><div id="legend" class="track-legend" aria-label="当前图表曲目"></div><button id="export-spectrum" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrum-stage" class="spectrum-stage"><div id="spectrum-plot" class="spectrum-plot" aria-label="相对幅度与频率对比图"></div><svg id="section-overlay" class="section-overlay" aria-hidden="true"></svg></div><div id="spectrum-empty" class="chart-hidden-empty" role="status" hidden><p>当前图表曲目已全部隐藏，点击上方图例开关或「全部显示」恢复。</p><button class="secondary-button legend-show-all" type="button">全部显示</button></div><div id="section-readout" class="section-readout" hidden><div class="section-key"><strong>频率截面</strong><span class="section-kind is-base"><i aria-hidden="true"></i>基准</span><span class="section-kind is-up"><i aria-hidden="true"></i>高于基准 ≥ 0.5 dB</span><span class="section-kind is-down"><i aria-hidden="true"></i>低于基准 ≤ −0.5 dB</span><span class="section-kind is-flat"><i aria-hidden="true"></i>接近基准 ±0.5 dB 以内</span><span class="section-note">以高亮曲线为基准：其他曲目减基准</span></div><div id="section-values" class="section-values"></div></div></section>
-        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">02</span><div><h2>时频分布 <span>Spectrogram</span></h2><p id="spectrogram-caption">Frequency — Time · 相同频率、时间范围与色阶</p></div></div><button id="export-spectrogram" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrogram-plot" class="spectrogram-plot" aria-label="频率与时间对比图"></div><div id="spectrogram-empty" class="chart-hidden-empty" role="status" hidden><p>当前图表曲目已全部隐藏，点击上方图例开关或「全部显示」恢复。</p><button class="secondary-button legend-show-all" type="button">全部显示</button></div><div class="panel-footnote"><span class="scale-key"></span>颜色表示各曲目相对峰值的功率 dB，数值越接近 0，能量越强。</div></section>
+        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">01</span><div><h2>频率响应 <span>Frequency spectrum</span></h2><p>Relative magnitude — Frequency · 全曲平均功率，峰值归一化</p></div></div><div id="legend" class="track-legend" aria-label="当前图表曲目"></div><button id="export-spectrum" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrum-stage" class="spectrum-stage"><div id="spectrum-plot" class="spectrum-plot" aria-label="相对幅度与频率对比图"></div><svg id="section-overlay" class="section-overlay" aria-hidden="true"></svg></div><div id="splitter-spectrum" class="splitter splitter-horizontal" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="调节频率响应图高度（拖拽调大小，双击恢复默认）" title="拖拽调节频率响应图高度，双击恢复默认"></div><div id="spectrum-empty" class="chart-hidden-empty" role="status" hidden><p>当前图表曲目已全部隐藏，点击上方图例开关或「全部显示」恢复。</p><button class="secondary-button legend-show-all" type="button">全部显示</button></div><div id="section-readout" class="section-readout" hidden><div class="section-key"><strong>频率截面</strong><span class="section-kind is-base"><i aria-hidden="true"></i>基准</span><span class="section-kind is-up"><i aria-hidden="true"></i>高于基准 ≥ 0.5 dB</span><span class="section-kind is-down"><i aria-hidden="true"></i>低于基准 ≤ −0.5 dB</span><span class="section-kind is-flat"><i aria-hidden="true"></i>接近基准 ±0.5 dB 以内</span><span class="section-note">以高亮曲线为基准：其他曲目减基准</span></div><div id="section-values" class="section-values"></div></div></section>
+        <section class="chart-panel"><div class="panel-heading"><div class="panel-title"><span class="section-number">02</span><div><h2>时频分布 <span>Spectrogram</span></h2><p id="spectrogram-caption">Frequency — Time · 相同频率、时间范围与色阶</p></div></div><button id="export-spectrogram" class="secondary-button" type="button">导出 PNG ↓</button></div><div id="spectrogram-plot" class="spectrogram-plot" aria-label="频率与时间对比图"></div><div id="splitter-spectrogram" class="splitter splitter-horizontal" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="调节时频分布图高度（拖拽调大小，双击恢复默认）" title="拖拽调节时频分布图高度，双击恢复默认"></div><div id="spectrogram-empty" class="chart-hidden-empty" role="status" hidden><p>当前图表曲目已全部隐藏，点击上方图例开关或「全部显示」恢复。</p><button class="secondary-button legend-show-all" type="button">全部显示</button></div><div class="panel-footnote"><span class="scale-key"></span>颜色表示各曲目相对峰值的功率 dB，数值越接近 0，能量越强。</div></section>
         <section class="summary-panel"><div class="summary-heading"><h2>曲目摘要</h2><span>当前图表中的曲目 · 全曲分析</span></div><div class="table-scroll"><table><thead><tr><th>曲目</th><th>编码</th><th>采样率</th><th>位深</th><th>声道</th><th>时长</th><th title="文件大小 × 8 / 时长">平均码率</th><th>大小</th><th>99% 能量边界</th><th>疑似高频截止</th></tr></thead><tbody id="summary-body"></tbody></table></div></section>
       </div>
       <details id="methodology" class="methodology"><summary>读图说明与分析口径 <span>＋</span></summary><div><p><strong>频谱：</strong>整首音频使用 Hann 窗、最多 8192 点 FFT、50% 重叠；先分别计算每个声道的功率，再平均，避免反相立体声被抵消。平均功率转换为相对 dB，每首歌的频谱峰值为 0 dB。</p><p><strong>时频图：</strong>横轴为时间，纵轴为频率，颜色表示相对功率。全曲压缩到最多 320 个时间格和 513 个频率格，每格保留最大能量；3D 再压缩至最多 128 × 129 格以保持交互流畅。悬停读数代表显示格，不代表未压缩的瞬时值。</p><p><strong>对比：</strong>2D 叠加频谱并分面显示时频图；3D 将曲目放在独立层上，时频图高度表示曲目编号，不是响度。使用相同坐标范围和 −120 至 0 dB 色阶；较短曲目、较低采样率以外的区域为空。可切换为相对进度对齐不同长度曲目。</p><p><strong>归一化与限制：</strong>频谱与时频图分别按各曲目的各自峰值归一化，因此适合比较形状，不能用于比较绝对响度。静音显示为底噪色并单独标记。截止频率沿用项目的启发式检测；低通、老录音或母带处理也会造成截止，不能单凭图表判断有损转无损。文件树评分综合高频截止、16-bit 网格补零与高采样率低带宽特征，35 分及以上标为可疑；它是可解释的启发式特征强度，不是经过校准的真伪概率。绿色仅表示本次未检测出明显特征，不保证来源真实。静音、短音频、未知编码与已知有损编码单独标注。结果保留到重新扫描或刷新页面；文件夹颜色取已完成子文件最高评分，并显示完成数量。</p></div></details>
@@ -158,7 +160,16 @@
             <button id="reset-3d-colors" class="secondary-button" type="button" disabled>恢复默认配色</button>
           </div>
         </section>
-        <div id="settings-slot-layout" class="settings-slot" hidden></div>
+        <section class="settings-group" id="settings-group-layout" aria-labelledby="settings-group-layout-title">
+          <div class="settings-group-head">
+            <h3 id="settings-group-layout-title">工作区布局</h3>
+            <p>拖拽左侧分栏或图表底边可调节分区大小，2D / 3D 高度分别保留；双击分割条可恢复单项默认。</p>
+          </div>
+          <div class="settings-group-actions settings-layout-actions">
+            <span id="layout-reset-feedback" class="settings-layout-feedback" role="status"></span>
+            <button id="reset-workspace-layout" class="secondary-button" type="button">恢复默认分区大小</button>
+          </div>
+        </section>
         <p id="settings-note" role="status"></p>
         <p id="settings-error" role="alert" hidden></p>
       </div>

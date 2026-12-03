@@ -157,3 +157,23 @@ test("v0.5.0 R-6 3D spectrum colors settings group is localized", () => {
   assert.equal(translate("3D 频谱配色", "en"), "3D spectrum colors");
   assert.equal(translate("恢复默认配色", "en"), "Reset 3D colors");
 });
+
+test("v0.5.0 R-1 layout splitters and workspace layout settings group are localized", () => {
+  for (const source of [
+    "工作区布局",
+    "拖拽左侧分栏或图表底边可调节分区大小，2D / 3D 高度分别保留；双击分割条可恢复单项默认。",
+    "恢复默认分区大小",
+    "已恢复默认分区大小",
+    "调节左侧曲库宽度（拖拽调大小，双击恢复默认）",
+    "拖拽调节左侧曲库宽度，双击恢复默认",
+    "调节频率响应图高度（拖拽调大小，双击恢复默认）",
+    "拖拽调节频率响应图高度，双击恢复默认",
+    "调节时频分布图高度（拖拽调大小，双击恢复默认）",
+    "拖拽调节时频分布图高度，双击恢复默认"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("工作区布局", "en"), "Workspace layout");
+  assert.equal(translate("恢复默认分区大小", "en"), "Reset workspace layout");
+});
