@@ -153,18 +153,38 @@ html[lang="en"] .panel-heading h2 span { display: none; }
   .header-actions .local-badge { display: none; }
 }
 #settings-dialog {
-  width: min(480px, calc(100vw - 32px)); max-height: 90dvh; padding: 0;
-  border: 1px solid #465542; background: var(--panel); color: var(--text);
+  width: min(580px, calc(100vw - 32px)); max-height: 90dvh; padding: 0;
+  border: 1px solid #465542; background: var(--panel); color: var(--text); overflow: hidden;
 }
 #settings-dialog::backdrop { background: #05090dc9; }
+#settings-form { display: flex; flex-direction: column; max-height: 90dvh; min-height: 0; }
+#settings-form > .export-heading,
+#settings-form > .settings-actions { flex-shrink: 0; }
 .settings-content { padding: 20px; font-size: 13px; line-height: 1.7; }
 .settings-content h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
 .settings-content p { margin: 6px 0; color: var(--muted); }
 .settings-content label { display: block; margin: 20px 0 7px; font-weight: 600; }
 .settings-content input { width: 100%; padding: 9px 12px; font-size: 14px; }
-#analysis-workers-default, #analysis-workers-help, #settings-note { margin-top: 10px; font-size: 12px; }
-#settings-note { padding-top: 10px; border-top: 1px solid var(--border); }
-#settings-error { color: #f7a79b; }
+#settings-form > .settings-content {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #3c4847 transparent;
+  display: flex; flex-direction: column; gap: 14px; padding: 16px 20px;
+}
+.settings-group {
+  margin: 0; padding: 14px 16px; border: 1px solid var(--border); background: #12181c;
+}
+.settings-group-head { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #202a2f; }
+.settings-group-head h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text); }
+.settings-group-head p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.settings-field { margin-top: 14px; }
+.settings-group-head + .settings-field { margin-top: 0; }
+.settings-group label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #d5ded8; }
+.settings-group input { width: 100%; padding: 8px 10px; font-size: 13px; }
+.settings-group input:disabled { opacity: .55; cursor: not-allowed; }
+.settings-group .settings-field-help { margin: 6px 0 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+.settings-group .settings-warning { margin: 6px 0 0; font-size: 11px; line-height: 1.5; color: #efb26c; }
+#settings-note { margin: 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; }
+#settings-error { margin: 0; color: #f7a79b; font-size: 12px; }
 .settings-actions {
   display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
   gap: 12px; padding: 14px 20px; border-top: 1px solid var(--border);
@@ -174,7 +194,6 @@ html[lang="en"] .panel-heading h2 span { display: none; }
 .settings-actions .primary-button { width: auto; }
 .suspicious-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 8px; }
 .suspicious-actions button { flex: 1 1 auto; }
-#suspicious-threshold-help { margin-top: 10px; font-size: 12px; }
 #transfer-dialog {
   width: min(680px, calc(100vw - 32px)); max-height: 90dvh; padding: 0;
   border: 1px solid #465542; background: var(--panel); color: var(--text);

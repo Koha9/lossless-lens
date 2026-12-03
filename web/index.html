@@ -13,6 +13,7 @@
   <script defer src="/static/library-model.js"></script>
   <script defer src="/static/analysis-queue.js"></script>
   <script defer src="/static/section-model.js"></script>
+  <script defer src="/static/settings-model.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -39,7 +40,7 @@
       <div class="result-key" aria-label="分析颜色图例"><span>灰：未分析</span><span class="risk-gradient"></span><span>绿：低 → 红：高</span><span class="help-tip" tabindex="0" role="img" aria-label="特征评分 0–100，非真伪概率。文件夹勾选包含全部子文件。" title="特征评分 0–100，非真伪概率。文件夹勾选包含全部子文件。">?</span></div>
       <div id="track-list" class="track-list"><p class="library-empty">扫描文件夹后，在这里勾选曲目。</p></div>
       <div id="focus-info" class="focus-info" aria-label="曲目信息" hidden><span id="focus-info-name" class="focus-info-name"></span><span id="focus-info-fields" class="info-fields"></span></div>
-      <div class="library-footer"><button id="analyze-selected" class="primary-button" disabled>分析所选</button><button id="stop-analysis" class="secondary-button" hidden>停止后续分析</button><button id="compare" class="secondary-button compare-button" disabled>生成对比 <span aria-hidden="true">↗</span></button><p id="selection-help">批量分析不限数量 · 2D 对比最多 4 首</p></div>
+      <div class="library-footer"><button id="analyze-selected" class="primary-button" disabled>分析所选</button><button id="stop-analysis" class="secondary-button" hidden>停止后续分析</button><button id="compare" class="secondary-button compare-button" disabled>生成对比 <span aria-hidden="true">↗</span></button><p id="selection-help">批量分析不限数量 · 对比最多 10 首</p></div>
     </aside>
     <main>
       <section class="toolbar" aria-label="对比设置">
@@ -66,15 +67,37 @@
     <form id="settings-form">
       <div class="export-heading"><h2 id="settings-title">设置</h2><button id="close-settings" class="secondary-button" type="button">关闭</button></div>
       <div class="settings-content">
-        <h3>歌曲分析</h3>
-        <p>同时处理多首歌曲，减少批量分析的等待时间。</p>
-        <label for="analysis-workers">分析进程数</label>
-        <input id="analysis-workers" type="number" min="1" max="32" step="1" inputmode="numeric" required aria-describedby="analysis-workers-default analysis-workers-help" disabled>
-        <p id="analysis-workers-default"></p>
-        <p id="analysis-workers-help">1 为串行处理。更多进程会增加 CPU、内存与临时磁盘占用，数量越大不一定越快；单首歌曲的分析方法保持一致。</p>
-        <label for="suspicious-threshold">可疑曲目勾选阈值</label>
-        <input id="suspicious-threshold" type="number" min="0" max="100" step="1" inputmode="numeric" required aria-describedby="suspicious-threshold-help" disabled>
-        <p id="suspicious-threshold-help">默认 35 分，选择评分大于或等于此值的已分析曲目。只影响「勾选可疑」，不限制移动／复制范围，不改变分析评分、颜色或判断依据。</p>
+        <section class="settings-group" id="settings-group-analysis" aria-labelledby="settings-group-analysis-title">
+          <div class="settings-group-head">
+            <h3 id="settings-group-analysis-title">歌曲分析与筛查</h3>
+            <p>同时处理多首歌曲，并设置可疑曲目快速勾选阈值。</p>
+          </div>
+          <div class="settings-field">
+            <label for="analysis-workers">分析进程数</label>
+            <input id="analysis-workers" type="number" min="1" max="32" step="1" inputmode="numeric" required aria-describedby="analysis-workers-default analysis-workers-help" disabled>
+            <p id="analysis-workers-default" class="settings-field-help"></p>
+            <p id="analysis-workers-help" class="settings-field-help">1 为串行处理。更多进程会增加 CPU、内存与临时磁盘占用，数量越大不一定越快；单首歌曲的分析方法保持一致。</p>
+          </div>
+          <div class="settings-field">
+            <label for="suspicious-threshold">可疑曲目勾选阈值</label>
+            <input id="suspicious-threshold" type="number" min="0" max="100" step="1" inputmode="numeric" required aria-describedby="suspicious-threshold-help" disabled>
+            <p id="suspicious-threshold-help" class="settings-field-help">默认 35 分，选择评分大于或等于此值的已分析曲目。只影响「勾选可疑」，不限制移动／复制范围，不改变分析评分、颜色或判断依据。</p>
+          </div>
+        </section>
+        <section class="settings-group" id="settings-group-comparison" aria-labelledby="settings-group-comparison-title">
+          <div class="settings-group-head">
+            <h3 id="settings-group-comparison-title">图表对比</h3>
+            <p>2D 与 3D 对比共用同一选曲上限。</p>
+          </div>
+          <div class="settings-field">
+            <label for="compare-limit">对比曲目上限</label>
+            <input id="compare-limit" type="number" min="1" max="20" step="1" inputmode="numeric" required aria-describedby="compare-limit-warning compare-limit-help" disabled>
+            <p id="compare-limit-warning" class="settings-warning" role="status" hidden>超过 10 首时曲线和图例会难以辨认，3D 渲染也可能变慢。</p>
+            <p id="compare-limit-help" class="settings-field-help">默认 10 首，可设置 1–20 首。2D 叠加与 3D 堆叠统一使用此上限；调低后不清空现有勾选与图表。</p>
+          </div>
+        </section>
+        <div id="settings-slot-3d" class="settings-slot" hidden></div>
+        <div id="settings-slot-layout" class="settings-slot" hidden></div>
         <p id="settings-note" role="status"></p>
         <p id="settings-error" role="alert" hidden></p>
       </div>
