@@ -29,6 +29,7 @@ from lossless_lens_version import __version__
 from web_analysis import build_plot_data
 from audio_formats import SUPPORTED, find_ffmpeg
 from session_cache import SessionCache
+from process_guard import guarded_spawn_context, worker_initializer
 from file_operations import (plan_transfers, execute_transfers, plan_folders,
                              execute_folders, inventory)
 
@@ -59,8 +60,10 @@ class TransferRequest(BaseModel):
 def analysis_pool(workers):
     # Spawn is supported on Windows, including the onedir build. Workers stay
     # alive across tracks so imports and process startup are paid only once.
-    return ProcessPoolExecutor(max_workers=workers,
-                               mp_context=multiprocessing.get_context("spawn"))
+    # The guarded context/initializer make workers exit with the server, even
+    # when it is killed (see process_guard).
+    return ProcessPoolExecutor(max_workers=workers, mp_context=guarded_spawn_context(),
+                               initializer=worker_initializer)
 
 
 DEFAULT_HOST = "127.0.0.1"
