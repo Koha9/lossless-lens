@@ -4,7 +4,7 @@
 
 本地音频筛查与频谱对比工具。批量查看歌曲中可能存在的有损转码、升采样和位深补零迹象，再用 2D / 3D 图表对比细节。
 
-**[快速开始](#快速开始)** · [使用指南](docs/usage.md) · [命令行用法](docs/usage.md#命令行)
+**[Windows 下载使用](#windows-下载使用无需-python)** · [从源码运行](#从源码运行) · [使用指南](docs/usage.md) · [命令行用法](docs/usage.md#命令行)
 
 > 评分表示可疑特征强度，不是真伪概率。录音带宽、母带滤波等也会触发提示；未检出异常不等于确认真实无损。
 
@@ -41,21 +41,43 @@
 
 ## 从源码运行
 
+支持在 **macOS、Linux、Windows** 上不使用打包版直接运行。需要 **Python 3.10+**，推荐 **Python 3.12**。
 
-
-推荐 Python 3.12。以下命令在已安装 Conda 的终端执行：
+**方式 1：`venv + pip`（未安装 Conda 时推荐）：**
 
 ```sh
 git clone https://github.com/Koha9/lossless-lens.git
 cd lossless-lens
-conda env create -f environment.yml
-conda run -n lossless-lens python -m pip install -r requirements-web.txt
-conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
+
+# macOS / Linux（Linux 需先装系统 libsndfile，如 Ubuntu/Debian: sudo apt install -y python3-venv libsndfile1 ffmpeg）
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
 ```
 
-打开 控制台打印的地址（形如 `http://127.0.0.1:<port>`，端口由系统自动分配），勾选曲目后点击「分析所选」或「生成对比」。首次扫描只列出文件，不自动分析。
+```powershell
+# Windows (PowerShell：直接调用 .venv 内的 python.exe，无需启用 Activate.ps1)
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.\.venv\Scripts\python.exe web_app.py --folder "D:\Music"
+```
 
-- 将 `D:\Music` 替换为音频目录，也可使用 UNC 路径。省略 `--folder` 时使用启动目录，`--port` 可更改端口。
+**方式 2：Conda / Miniforge：**
+
+```sh
+conda env create -f environment.yml
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
+```
+
+三平台完整依赖安装（Linux `libsndfile`、macOS/Linux/Windows FFmpeg）、无桌面 / SSH / WSL2 运行方式与常见排错，请查看**[macOS / Linux / Windows 完整源码运行指南](docs/usage.md#从源码运行)**。
+
+打开控制台打印的地址（形如 `http://127.0.0.1:<port>`，端口由系统自动分配），勾选曲目后点击「分析所选」或「生成对比」。首次扫描只列出文件，不自动分析。
+
+- 将 `~/Music` 或 `D:\Music` 替换为音频目录（Windows 也支持 UNC 路径）。常用参数：`--folder`（默认启动目录）、`--port`（默认 `0` 自动分配）、`--host 0.0.0.0`（可选局域网访问，无口令认证）、`--no-browser`（无桌面 / SSH / WSL2 必用）。
 - SoundFile 无法解码的格式需要 **FFmpeg / ffprobe**，配置方法见[使用指南](docs/usage.md#音频格式与-ffmpeg)。
 - 在终端按 **Ctrl+C** 停止服务。关闭浏览器不会退出服务。
 

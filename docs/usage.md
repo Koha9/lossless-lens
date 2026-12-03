@@ -2,14 +2,196 @@
 
 [English overview](../README.md) · [简体中文首页](../README.zh-CN.md)
 
+## 从源码运行
+
+以下指南适用于在 **macOS、Linux、Windows** 上不使用打包版、直接从源码运行 LosslessLens。
+
+- **Python 版本**：需要 **Python 3.10+**，推荐 **Python 3.12**（与 CI 验证版本一致）。
+- **获取源码**：
+  ```sh
+  git clone https://github.com/Koha9/lossless-lens.git
+  cd lossless-lens
+  ```
+- **依赖说明**：`requirements-web.txt` 已自动引用 `requirements.txt`，包含全部核心音频分析与 Web 界面依赖（Plotly 前端脚本随 Python 包本地提供，图表渲染无需联网）。`environment.yml` 仅包含核心分析依赖，使用 Conda 创建环境后需额外安装 `requirements-web.txt`。
+
+### macOS
+
+适用于 Apple Silicon（M 系列）与 Intel Mac。
+
+**系统音频依赖**：PyPI 的 `soundfile` macOS 安装包通常已自带 `libsndfile`，FLAC、WAV、AIFF、OGG 可直接解码。如需解码 M4A、AAC、ALAC、MP3、WMA、APE 等格式，推荐安装 FFmpeg：
+
+```bash
+brew install ffmpeg
+```
+
+#### 路线 1：`venv + pip`（推荐未安装 Conda 的用户）
+
+> Homebrew 提供的 Python 3.12 默认启用了 PEP 668（`externally-managed-environment`），请务必在 `venv` 虚拟环境中安装依赖，不要直接全局 `pip install`。
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
+```
+
+#### 路线 2：Conda / Miniforge
+
+```bash
+conda env create -f environment.yml
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+# 如需在环境内提供 FFmpeg（可选）：
+# conda install -n lossless-lens -c conda-forge ffmpeg
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
+```
+
+**macOS 注意事项**：
+- Apple Silicon 上 Homebrew 默认位于 `/opt/homebrew/bin`（Intel 为 `/usr/local/bin`）。如果从非登录 Shell 启动找不到 `ffmpeg`，可在启动前指定：
+  ```bash
+  export FLAC_FORENSICS_FFMPEG=/opt/homebrew/bin/ffmpeg
+  ```
+- 使用 `--host 0.0.0.0` 开启局域网访问时，如果 macOS 防火墙弹出“是否允许 Python 接收传入网络连接”，请选择 **允许**。
+
+### Linux
+
+适用于 Ubuntu / Debian、Fedora、Arch Linux 及 WSL2 / 无桌面服务器。
+
+**系统音频依赖（必读）**：Linux 上 PyPI 的 `soundfile` wheel **依赖系统共享库 `libsndfile`**。未安装时会在启动或解码音频时报错 `OSError: sndfile library not found`。Ubuntu 24.04 等系统默认也不包含 `python3-venv` 并启用了 PEP 668。请先按发行版安装系统依赖（同时安装 `ffmpeg` 用于 M4A/AAC/MP3/WMA/APE 等格式回退解码）：
+
+```bash
+# Ubuntu / Debian
+sudo apt update && sudo apt install -y python3-venv libsndfile1 ffmpeg
+
+# Fedora（ffmpeg 通常需启用 RPM Fusion 源）
+sudo dnf install -y libsndfile ffmpeg
+
+# Arch Linux
+sudo pacman -S --needed libsndfile ffmpeg
+```
+
+#### 路线 1：`venv + pip`（推荐未安装 Conda 的用户）
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip
+python -m pip install -r requirements-web.txt
+python web_app.py --folder ~/Music
+```
+
+#### 路线 2：Conda / Miniforge
+
+如果没有 root 权限无法安装系统包，可直接从 `conda-forge` 在环境内安装 `libsndfile` 与 `ffmpeg`：
+
+```bash
+conda env create -f environment.yml
+conda install -n lossless-lens -c conda-forge libsndfile ffmpeg
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder ~/Music
+```
+
+**无桌面环境 / SSH 远程 / WSL2**：
+- 无图形桌面、通过 SSH 连接或使用 WSL2 时，务必附加 `--no-browser`，避免服务端尝试唤起本地浏览器。
+- **远程 SSH 推荐用本地端口转发**（服务端保持默认仅监听 `127.0.0.1`，无需对外开放无认证端口）：
+  ```bash
+  # 在远程 Linux 主机启动
+  python web_app.py --folder ~/Music --port 8765 --no-browser
+
+  # 在本地电脑建立 SSH 隧道，然后在本地浏览器打开 http://127.0.0.1:8765
+  ssh -L 8765:127.0.0.1:8765 user@remote-host
+  ```
+- 如果确实需要在局域网直接访问（`--host 0.0.0.0 --port 8765 --no-browser`），请按所用防火墙放行对应 TCP 端口，例如：
+  ```bash
+  # Ubuntu / Debian (UFW)
+  sudo ufw allow 8765/tcp
+
+  # Fedora / RHEL (firewalld)
+  sudo firewall-cmd --add-port=8765/tcp
+  ```
+- WSL2 中附加 `--no-browser` 启动后，可直接在 Windows 宿主机浏览器打开终端打印的 `http://127.0.0.1:<port>`。
+
+### Windows
+
+支持 PowerShell 与命令提示符（CMD）。PyPI 的 `soundfile` Windows wheel 已内置 `libsndfile`，无需额外安装该共享库。
+
+#### 路线 1：`venv + pip`（推荐未安装 Conda 的用户）
+
+在 PowerShell 中，直接调用虚拟环境内的 `.\.venv\Scripts\python.exe` 执行命令，**无需运行 `Activate.ps1`**，可绕过 PowerShell 默认执行策略（`ExecutionPolicy`）禁止脚本激活的报错：
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.\.venv\Scripts\python.exe web_app.py --folder "D:\Music"
+```
+
+> 若未安装 `py` 启动器，将首行 `py -3.12` 替换为 `python`。在 CMD 中同样可以直接运行 `.venv\Scripts\python.exe`，或先执行 `.venv\Scripts\activate.bat` 激活后再运行 `python`。
+
+#### 路线 2：Conda / Miniforge
+
+```powershell
+conda env create -f environment.yml
+conda run -n lossless-lens python -m pip install -r requirements-web.txt
+conda run --no-capture-output -n lossless-lens python web_app.py --folder "D:\Music"
+```
+
+**Windows 安装 FFmpeg（可选，用于 M4A/AAC/MP3/WMA/APE 等格式）**：
+
+任选一种方式安装后**重开终端**使 `PATH` 生效，或通过环境变量手动指定路径：
+
+```powershell
+# 方式 1：使用包管理器（任选其一）
+winget install Gyan.FFmpeg
+# choco install ffmpeg
+# scoop install ffmpeg
+
+# 方式 2：手动解压后在当前终端指定路径（同目录保留 ffprobe.exe）
+$env:FLAC_FORENSICS_FFMPEG = "C:\Tools\ffmpeg\bin\ffmpeg.exe"
+```
+
+**Windows 端口提示**：默认 `--port 0` 由系统自动分配空闲端口，可避开 Hyper-V / WinNAT 保留端口区间导致的 `WinError 10013` 绑定失败。
+
+### 常用启动参数与运行说明
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--folder <路径>` | 当前工作目录 | 初始扫描的音频文件夹（递归扫描）；Windows 也支持 UNC 路径 |
+| `--port <端口>` | `0`（自动选端口） | 监听端口；`0` 表示由操作系统自动选择空闲端口，可避开 Windows 保留端口 |
+| `--host <地址>` | `127.0.0.1` | 监听地址；默认仅本机可访问。设为 `0.0.0.0` 或本机局域网 IP 可允许局域网访问（**无口令认证**，见[从局域网访问](#从局域网访问)） |
+| `--no-browser` | 关闭（自动打开） | 启动后不自动打开浏览器；无桌面 Linux、SSH 远程或 WSL2 环境请开启 |
+| `--version` | — | 打印版本号（如 `LosslessLens 0.4.0`）并退出 |
+
+- **停止服务**：在终端按 **Ctrl+C** 正常停止服务并清理会话临时目录；**仅关闭浏览器不会停止服务**。
+- **工作目录必须可写**：会话缓存和 FFmpeg 临时文件建在**启动时的当前工作目录**下的 `.lossless-lens-*` 子目录中，`--folder` 不改变缓存位置。请从有写入权限的目录启动。
+
+### 常见排查
+
+- **Linux 报 `OSError: sndfile library not found`**：安装系统 `libsndfile1`（Ubuntu/Debian）或 `libsndfile`（Fedora/Arch），或通过 `conda-forge` 安装 `libsndfile`。
+- **`pip install` 报 `externally-managed-environment`（PEP 668）**：macOS Homebrew Python 与 Ubuntu 24.04+ 禁止直接向系统 Python 装包，请先按上文创建并激活 `.venv`。
+- **PowerShell 报无法加载 `Activate.ps1` / `ExecutionPolicy`**：无需激活脚本，直接执行 `.\.venv\Scripts\python.exe ...` 即可。
+- **已安装 FFmpeg 但仍提示缺少 FFmpeg**：确认 `ffmpeg` 与 `ffprobe` 在当前终端的 `PATH` 中，或显式设置 `FLAC_FORENSICS_FFMPEG` 指向 `ffmpeg` 可执行文件后重启服务。
+- **Windows 报 `WinError 10013` 或端口被占用**：省略 `--port` 或显式传 `--port 0` 自动分配端口，或换用其他未占用的端口号。
+
 ## 音频格式与 FFmpeg
 
 Web UI 支持 FLAC、WAV/WAVE、AIFF/AIFC、MP3/MP2、M4A/M4B、AAC、OGG/OGA、Opus、WMA、APE、WavPack（WV）和 CAF。优先通过 SoundFile 解码；M4A、AAC、WMA、APE 等可能需要 FFmpeg 回退，实际支持情况取决于解码器构建和文件完整性。不支持加密音频。
 
-让 `ffmpeg` 和 `ffprobe` 在 PATH 中可用，或在启动前指定 FFmpeg 路径，同目录放置 `ffprobe.exe`：
+让 `ffmpeg` 和 `ffprobe` 在 PATH 中可用，或在启动前通过 `FLAC_FORENSICS_FFMPEG` 指定 FFmpeg 可执行文件完整路径（同目录保留 `ffprobe`，Windows 为 `ffprobe.exe`）：
+
+```bash
+# macOS / Linux (bash / zsh)
+export FLAC_FORENSICS_FFMPEG="/opt/homebrew/bin/ffmpeg"   # Linux 常见路径为 /usr/bin/ffmpeg
+```
 
 ```powershell
+# Windows (PowerShell)
 $env:FLAC_FORENSICS_FFMPEG = "C:\Tools\ffmpeg\bin\ffmpeg.exe"
+```
+
+```cmd
+:: Windows (CMD)
+set FLAC_FORENSICS_FFMPEG=C:\Tools\ffmpeg\bin\ffmpeg.exe
 ```
 
 回退解码读取第一条音轨，保留采样率和声道数，临时保存为浮点 PCM。临时磁盘空间约为 `时长秒 × 采样率 × 声道数 × 8` 字节，处理后清理。并发解码会增加空间占用。
@@ -166,11 +348,20 @@ for name in ['albumA/cover.jpg', 'albumA/.hidden', 'albumA/sub/notes.txt']:
 
 默认只监听 `127.0.0.1`，只有本机能打开。要让局域网里的其他电脑访问，用 `--host` 指定监听地址，并用 `--port` 指定一个固定端口（端口固定后，其他电脑的地址和防火墙规则都不用每次改）：
 
-```powershell
-# 监听本机所有网卡
-python web_app.py --folder D:\Music --host 0.0.0.0 --port 8765
+```bash
+# macOS / Linux：监听本机所有网卡
+python web_app.py --folder ~/Music --host 0.0.0.0 --port 8765
+# 无桌面环境请同时加上 --no-browser
+python web_app.py --folder ~/Music --host 0.0.0.0 --port 8765 --no-browser
 # 只监听某一块网卡的局域网 IP
-python web_app.py --folder D:\Music --host 192.168.1.20 --port 8765
+python web_app.py --folder ~/Music --host 192.168.1.20 --port 8765
+```
+
+```powershell
+# Windows (PowerShell)：监听本机所有网卡
+python web_app.py --folder "D:\Music" --host 0.0.0.0 --port 8765
+# 只监听某一块网卡的局域网 IP
+python web_app.py --folder "D:\Music" --host 192.168.1.20 --port 8765
 ```
 
 打包版同样使用这些参数（`.\LosslessLens.exe --host 0.0.0.0 --port 8765`）。
@@ -180,6 +371,9 @@ python web_app.py --folder D:\Music --host 192.168.1.20 --port 8765
 - 用 `0.0.0.0` 监听时，自动打开的浏览器仍使用 `http://127.0.0.1:<端口>`。
 - 不传 `--host` 时行为与以前完全一样，局域网无法访问。
 
-**安全提示**：局域网访问没有口令。同一局域网内任何人都能浏览本机文件夹，也能通过整理功能移动或复制文件。只在可信的家庭或私有网络中使用，用完即关闭服务；不要在公共网络或把端口映射到公网时使用。
+**安全提示**：局域网访问没有口令。同一局域网内任何人都能浏览本机文件夹，也能通过整理功能移动或复制文件。只在可信的家庭或私有网络中使用，用完即关闭服务；不要在公共网络或把端口映射到公网时使用。如果远程主机支持 SSH，优先使用 `ssh -L 8765:127.0.0.1:8765 user@remote-host` 转发而保持服务仅监听 `127.0.0.1`。
 
-**Windows 防火墙**：其他电脑能否连上，还取决于 Windows 防火墙是否放行所用的 TCP 端口（上例为 8765）。首次启动时 Windows 可能弹窗询问，选择允许“专用网络”即可；如果没有弹窗或之前拒绝过，需要在“Windows Defender 防火墙 → 高级设置 → 入站规则”中为该端口新建允许规则。
+**各平台防火墙设置**：
+- **Windows**：首次启动时 Windows Defender 防火墙可能弹窗询问，选择允许“专用网络”即可；若未弹窗或曾拒绝，请在“Windows Defender 防火墙 → 高级设置 → 入站规则”中为所选 TCP 端口（上例为 `8765`）新建允许规则。
+- **macOS**：首次以 `--host 0.0.0.0` 启动时，若应用防火墙弹窗询问是否允许 `python` 接收传入连接，点击“允许”；也可在“系统设置 → 网络 → 防火墙 → 选项”中调整。
+- **Linux**：按系统防火墙放行对应 TCP 端口，例如 Ubuntu / Debian 执行 `sudo ufw allow 8765/tcp`，Fedora / RHEL 执行 `sudo firewall-cmd --add-port=8765/tcp`（如需重启保留，加 `--permanent` 后执行 `sudo firewall-cmd --reload`）。
