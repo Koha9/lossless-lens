@@ -718,7 +718,8 @@ function renderLegendAndSummary() {
     label.addEventListener("mousedown", (event) => { if (event.shiftKey) event.preventDefault(); });
     label.addEventListener("click", (event) => chartTrackClick(d.id, event));
     item.addEventListener("mouseenter", () => highlightTrack(d.id));
-    item.addEventListener("mouseleave", () => highlightTrack(null));
+    // R-4: back to the section base (sticky highlight) when there is one, else no highlight.
+    item.addEventListener("mouseleave", () => highlightTrack(sectionState.hoverId));
     item.append(toggle, label);
     $("legend").append(item);
     const swatch = element("span", "swatch");
@@ -749,7 +750,7 @@ async function drawSpectrum(context) {
   if (is3d) {
     layout.scene = {xaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), yaxis: {...sceneAxis("曲目", [.5, context.data.length + .5]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((d) => escapePlotText(shortName(d.name, 16)))}, zaxis: sceneAxis("Relative magnitude (dB)", [r.floor, 0]), camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: context.gap, z: .85}, bgcolor: "#151c21"};
     layout.margin = {l: 10, r: 10, t: 5, b: 10};
-    traces.push(...prepareSection(context));
+    prepareSection(context);
   } else {
     layout.xaxis = axis("Frequency (kHz)", [0, r.frequency]);
     layout.yaxis = axis("Relative magnitude (dB)", [r.floor, 3]);
@@ -928,9 +929,8 @@ function highlightTrack(id) {
 function applySpectrumHighlight() {
   const plot = $("spectrum-plot");
   if (!plot.data?.length) return;
-  // Only the track curves; the 3D section traces keep their own style.
-  const indices = plot.data.flatMap((trace, i) => trace.lensSection ? [] : [i]);
-  const ids = indices.map((i) => plot.data[i].meta);
+  const indices = plot.data.map((_, i) => i);
+  const ids = plot.data.map((trace) => trace.meta);
   const {widths, opacities} = highlightStyles(ids, state.highlightId, spectrumLineWidth(state.mode === "3d"));
   const is3d = state.mode === "3d";
   Plotly.restyle(plot, {"line.width": widths, opacity: opacities}, indices).catch(() => {}).finally(() => {
@@ -941,33 +941,36 @@ function applySpectrumHighlight() {
 // Frequency axis with the scene camera (Plotly internals), so the section follows the pointer
 // anywhere in the scene and after rotation. Without those internals the section falls back to
 // the x of the hovered curve point. Section math lives in section-model.js.
+// Owner decision 2026-12-03: every track is compared with the base, the highlighted curve under
+// the pointer; off the curves the last base stays (sticky). The section is drawn in an SVG overlay
+// through the camera projection, so the gl3d scene is never restyled for it.
 const SECTION_HIT_PX = 8; // Hover highlight and 3D click pick a curve within this many pixels.
 const SECTION_STEPS = 2000; // f is quantized to 1/2000 of the axis; an unchanged step is not redrawn.
-const sectionColors = {up: "#ff3b3b", down: "#2f6dff", flat: "#8a9399", point: "#f2f5f3"};
-const sectionState = {ids: [], curves: [], count: 0, xMax: 0, floor: 0, base: -1, key: null, section: null,
-  pointer: null, frame: 0, busy: false, hoverId: null, warned: false, down: null, fallbackPick: null, updates: 0, pressed: false};
-// Returns the section traces to append to the 3D spectrum (empty until the pointer moves), or
-// resets the section for 2D (context null).
+const SECTION_BASE_MODE = "sticky";
+const SVG_NS = "http://www.w3.org/2000/svg";
+const sectionState = {ids: [], curves: [], count: 0, xMax: 0, floor: 0, baseIndex: -1, key: null, section: null,
+  pointer: null, frame: 0, overlayFrame: 0, overlayStill: 0, overlaySignature: "", hoverId: null, warned: false, down: null, fallbackPick: null, updates: 0, pressed: false};
+// Resets the section for a new 3D spectrum, or for 2D (context null). The base is cleared too.
 function prepareSection(context) {
   const is3d = Boolean(context);
   $("section-readout").hidden = !is3d;
-  sectionState.key = null;
-  sectionState.section = null;
-  sectionState.hoverId = null;
-  sectionState.fallbackPick = null;
+  // The plot is about to be replaced with plain styles: drop the base highlight without a restyle.
+  if (sectionState.hoverId && state.highlightId === sectionState.hoverId) {
+    state.highlightId = null;
+    for (const item of $("legend").querySelectorAll(".legend-item")) item.classList.remove("is-highlighted");
+  }
+  Object.assign(sectionState, {key: null, section: null, hoverId: null, fallbackPick: null, baseIndex: -1});
   if (!is3d) {
-    Object.assign(sectionState, {ids: [], curves: [], count: 0, base: -1});
-    return [];
+    Object.assign(sectionState, {ids: [], curves: [], count: 0});
+    drawSectionOverlay();
+    return;
   }
   Object.assign(sectionState, {ids: context.data.map((d) => d.id), count: context.data.length,
     curves: context.data.map((d) => state.hiddenIds.has(d.id) ? null : {frequencies: d.spectrum.frequency_khz, values: d.spectrum.relative_db}),
-    xMax: context.ranges.frequency, floor: context.ranges.floor, base: context.data.length});
+    xMax: context.ranges.frequency, floor: context.ranges.floor});
   renderSectionReadout(null);
+  drawSectionOverlay();
   if (sectionState.pointer) scheduleSectionFrame();
-  const data = LensSection.sectionTraceData(null);
-  const line = (kind) => ({type: "scatter3d", mode: "lines", ...data[kind], line: {color: sectionColors[kind], width: 7}, hoverinfo: "skip", showlegend: false, lensSection: kind});
-  return [line("up"), line("down"), line("flat"),
-    {type: "scatter3d", mode: "markers", ...data.points, marker: {size: 3.5, color: sectionColors.point}, hoverinfo: "skip", showlegend: false, lensSection: "points"}];
 }
 // Plotly internals used for the projection. Any missing piece disables the projection path.
 function spectrumSceneInternals(plot) {
@@ -984,15 +987,16 @@ function spectrumProjector() {
   } catch { /* Treated as unavailable below. */ }
   if (!sectionState.warned) {
     sectionState.warned = true;
-    console.warn("Lossless Lens: Plotly 3D camera internals are unavailable; the frequency section follows hovered curve points only.");
+    console.warn("Lossless Lens: Plotly 3D camera internals are unavailable; the frequency section follows hovered curve points only, without the overlay.");
   }
   return null;
 }
 function scheduleSectionFrame() {
   if (!sectionState.pressed && !sectionState.frame) sectionState.frame = requestAnimationFrame(sectionFrame);
 }
-// While a button is held over the 3D spectrum the section stays at its current f and no section
-// or highlight restyle runs; following resumes with the next mousemove after release.
+// While a button is held over the 3D spectrum the section stays at its current f and no highlight
+// restyle runs; following resumes with the next mousemove after release. The overlay keeps being
+// redrawn for the new camera (see scheduleOverlayRedraw).
 function holdSectionUpdates() {
   sectionState.pressed = true;
   if (sectionState.frame) cancelAnimationFrame(sectionState.frame);
@@ -1006,25 +1010,31 @@ function releaseSectionUpdates() {
 }
 for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, releaseSectionUpdates, true);
 window.addEventListener("blur", releaseSectionUpdates);
+function nextSectionBase(hitIndex) {
+  return LensSection.selectBase({hitIndex, previous: sectionState.baseIndex, inside: Boolean(sectionState.pointer),
+    mode: SECTION_BASE_MODE, curves: sectionState.curves});
+}
 function sectionFrame() {
   sectionState.frame = 0;
   if (sectionState.pressed || !sectionState.count || state.mode !== "3d") return;
-  // One restyle at a time; a render in progress replaces the traces anyway.
-  if (sectionState.busy || renderPromise) { scheduleSectionFrame(); return; }
+  // A render in progress replaces the plot; try again afterwards.
+  if (renderPromise) { scheduleSectionFrame(); return; }
   const pointer = sectionState.pointer;
-  if (!pointer) { setSectionHover(null); showSection(null); return; }
+  if (!pointer) { setSectionBase(-1); showSection(null); return; }
   const found = spectrumProjector();
   if (!found) {
     // Fallback: apply the curve and x recorded by plotly_hover here, outside Plotly's event
-    // (a restyle inside it breaks Plotly's redraw). Moving well away from that point clears it.
+    // (a restyle inside it breaks Plotly's redraw). Moving well away from that point keeps the
+    // base (sticky) but forgets the pick.
     const pick = sectionState.fallbackPick;
     if (pick?.pending) {
       pick.pending = false;
-      setSectionHover(pick.id);
+      setSectionBase(nextSectionBase(sectionState.ids.indexOf(pick.id)));
       if (Number.isFinite(pick.f)) showSection(pick.f);
     } else if (pick && Math.hypot(pointer.x - pick.x, pointer.y - pick.y) > 2 * SECTION_HIT_PX) {
       sectionState.fallbackPick = null;
-      setSectionHover(null);
+      setSectionBase(nextSectionBase(-1));
+      if (sectionState.section) showSection(sectionState.section.f);
     }
     return;
   }
@@ -1033,11 +1043,13 @@ function sectionFrame() {
   // used. f is clamped to the axis range, so the section always follows the pointer.
   const {f, hit} = LensSection.pointerFrequency(found.projector, sectionState.curves, px, py,
     {floor: sectionState.floor, xMax: sectionState.xMax, hitPx: SECTION_HIT_PX});
-  setSectionHover(hit ? sectionState.ids[hit.index] : null);
+  setSectionBase(nextSectionBase(hit ? hit.index : -1));
   if (f !== null) showSection(f);
 }
-// Highlight the curve under the pointer through the shared legend highlight (R-3 / U-3).
-function setSectionHover(id) {
+// The base curve is highlighted through the shared legend highlight (R-3 / U-3).
+function setSectionBase(index) {
+  sectionState.baseIndex = index;
+  const id = index >= 0 ? sectionState.ids[index] ?? null : null;
   if (sectionState.hoverId === id) return;
   const previous = sectionState.hoverId;
   sectionState.hoverId = id;
@@ -1045,50 +1057,110 @@ function setSectionHover(id) {
   else if (previous && state.highlightId === previous) highlightTrack(null);
 }
 function showSection(f) {
-  const key = f === null ? null : Math.round(f / sectionState.xMax * SECTION_STEPS);
+  const step = f === null ? null : Math.round(f / sectionState.xMax * SECTION_STEPS);
+  const key = step === null ? null : `${step}|${sectionState.baseIndex}`;
   if (key === sectionState.key) return;
   sectionState.key = key;
-  const section = key === null ? null : LensSection.computeSection(sectionState.curves, key * sectionState.xMax / SECTION_STEPS);
-  sectionState.section = section;
-  renderSectionReadout(section);
-  const plot = $("spectrum-plot");
-  if (sectionState.base < 0 || plot.data?.[sectionState.base]?.lensSection !== "up") return;
-  const data = LensSection.sectionTraceData(section);
-  const parts = [data.up, data.down, data.flat, data.points];
-  sectionState.busy = true;
-  Plotly.restyle(plot, {x: parts.map((p) => p.x), y: parts.map((p) => p.y), z: parts.map((p) => p.z)},
-    [0, 1, 2, 3].map((i) => sectionState.base + i)).catch(() => {}).finally(() => {
-    sectionState.busy = false;
-    sectionState.updates++;
-    trimFutureCamera("spectrum-plot");
-  });
+  sectionState.section = step === null ? null
+    : LensSection.computeBaseSection(sectionState.curves, step * sectionState.xMax / SECTION_STEPS, sectionState.baseIndex);
+  renderSectionReadout(sectionState.section);
+  drawSectionOverlay();
+  sectionState.updates++;
+}
+function svgNode(tag, attributes) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+// Position plane, base dB line, stems and points, projected with the current camera. Always on
+// top of the scene (no depth), hence the faint plane and the outlined points (workspace.css).
+function drawSectionOverlay() {
+  const overlay = $("section-overlay");
+  const section = state.mode === "3d" && sectionState.count ? sectionState.section : null;
+  const geometry = LensSection.sectionOverlayGeometry(section, sectionState.floor);
+  const found = geometry && spectrumProjector();
+  if (!found) { overlay.replaceChildren(); return; }
+  const stage = overlay.getBoundingClientRect();
+  const offsetX = found.rect.left - stage.left, offsetY = found.rect.top - stage.top;
+  const at = ([x, y, z]) => {
+    const [sx, sy] = found.projector.toScreen(x, y, z);
+    return [Math.round((sx + offsetX) * 10) / 10, Math.round((sy + offsetY) * 10) / 10];
+  };
+  const line = (from, to, className) => {
+    const [a, b] = [at(from), at(to)];
+    return svgNode("line", {class: className, x1: a[0], y1: a[1], x2: b[0], y2: b[1]});
+  };
+  const nodes = [svgNode("polygon", {class: "section-plane", points: geometry.plane.map((point) => at(point).join(",")).join(" ")})];
+  if (geometry.baseLine) nodes.push(line(...geometry.baseLine, "section-base-line"));
+  for (const stem of geometry.stems) nodes.push(line(stem.from, stem.to, `section-stem is-${stem.kind}`));
+  for (const point of geometry.points) {
+    const [cx, cy] = at(point.at);
+    nodes.push(svgNode("circle", {class: `section-point is-${point.kind}`, cx, cy, r: point.kind === "base" ? 5.5 : 4}));
+  }
+  overlay.replaceChildren(...nodes);
+}
+// Rotation, zoom and resizes move the projection: redraw once per frame with the new camera.
+// The gl3d camera keeps easing for a few frames after the last relayout event, so frames go on
+// until the camera has been still for OVERLAY_SETTLE_FRAMES in a row.
+const OVERLAY_SETTLE_FRAMES = 3;
+function overlayCameraSignature() {
+  try {
+    const internals = spectrumSceneInternals($("spectrum-plot"));
+    const params = internals?.cameraParams;
+    const rect = internals?.canvas?.getBoundingClientRect?.();
+    return params ? [params.view, params.projection, params.model].map((m) => Array.prototype.join.call(m ?? [], ",")).join("|") + `|${rect?.left},${rect?.top},${rect?.width},${rect?.height}` : "";
+  } catch { return ""; }
+}
+function scheduleOverlayRedraw() {
+  if (!sectionState.section) return;
+  sectionState.overlayStill = 0;
+  if (sectionState.overlayFrame) return;
+  const step = () => {
+    sectionState.overlayFrame = 0;
+    if (!sectionState.section) return;
+    const signature = overlayCameraSignature();
+    if (signature !== sectionState.overlaySignature) {
+      sectionState.overlaySignature = signature;
+      sectionState.overlayStill = 0;
+      drawSectionOverlay();
+    } else sectionState.overlayStill++;
+    if (sectionState.overlayStill < OVERLAY_SETTLE_FRAMES) sectionState.overlayFrame = requestAnimationFrame(step);
+  };
+  sectionState.overlayFrame = requestAnimationFrame(step);
 }
 function renderSectionReadout(section) {
   const box = $("section-values");
   if (!section) {
     const hint = element("span", "section-hint");
-    setText(hint, "在 3D 频谱上移动鼠标，查看该频率处各曲目的截面。");
+    setText(hint, "在 3D 频谱上移动鼠标查看截面；指向一条曲线即以它为基准。");
     box.replaceChildren(hint);
     return;
   }
   const nodes = [element("span", "section-frequency", `f = ${section.f.toFixed(3)} kHz`)];
-  const arrows = {up: "▲", down: "▼", flat: "●"};
-  const words = {up: "上升", down: "下降", flat: "持平"};
+  const nameOf = (i) => state.displayed.find((item) => item.id === sectionState.ids[i])?.name ?? "";
+  if (section.baseIndex < 0) nodes.push(element("span", "section-hint", "未选基准：指向一条曲线"));
+  else {
+    const base = element("span", "section-base", `基准：${shortName(nameOf(section.baseIndex), 24)}`);
+    base.style.setProperty("--track-color", palette[section.baseIndex]);
+    base.title = nameOf(section.baseIndex);
+    nodes.push(base);
+    if (section.baseValue === null) nodes.push(element("span", "section-hint", "基准曲线在此频率无值（高于其 Nyquist），不作比较"));
+  }
+  const words = {up: "高于基准", down: "低于基准", flat: "接近基准"};
   section.values.forEach((value, i) => {
-    if (i > 0) {
-      const segment = section.segments[i - 1];
-      const delta = element("span", `section-delta is-${segment ? segment.kind : "none"}`,
-        segment ? `${arrows[segment.kind]} ${segment.delta > 0 ? "+" : ""}${segment.delta.toFixed(2)}` : "·");
-      if (segment) LensI18n.attribute(delta, "title", `第 ${i + 1} 层相对第 ${i} 层：${words[segment.kind]}`);
-      nodes.push(delta);
-    }
-    const d = state.displayed.find((item) => item.id === sectionState.ids[i]);
-    const cell = element("span", `section-track${value === null ? " is-missing" : ""}`);
+    const kind = section.kinds[i];
+    const cell = element("span", `section-track${value === null ? " is-missing" : ""}${i === section.baseIndex ? " is-base" : ""}`);
     cell.style.setProperty("--track-color", palette[i]);
-    cell.title = d?.name ?? "";
+    cell.title = nameOf(i);
     const db = element("span", "section-db", value === null ? "—" : `${value.toFixed(1)} dB`);
     if (value === null) LensI18n.attribute(db, "title", sectionState.curves[i] ? "高于 Nyquist" : "曲线已隐藏");
-    cell.append(element("span", "legend-layer", String(i + 1)), element("span", "section-track-name", shortName(d?.name ?? "", 18)), db);
+    cell.append(element("span", "legend-layer", String(i + 1)), element("span", "section-track-name", shortName(nameOf(i), 18)), db);
+    if (i === section.baseIndex) cell.append(element("span", "section-delta is-base", "基准"));
+    else if (section.deltas[i] !== null) {
+      const delta = element("span", `section-delta is-${kind}`, `Δ ${section.deltas[i] > 0 ? "+" : ""}${section.deltas[i].toFixed(2)}`);
+      LensI18n.attribute(delta, "title", words[kind]);
+      cell.append(delta);
+    }
     nodes.push(cell);
   });
   box.replaceChildren(...nodes);
@@ -1101,7 +1173,7 @@ function bindSpectrumSection() {
   plot.on("plotly_hover", (event) => {
     if (state.mode !== "3d" || !sectionState.count || spectrumProjector()) return;
     const point = event?.points?.[0];
-    if (!point || point.curveNumber >= sectionState.base) return;
+    if (!point || point.curveNumber >= sectionState.count) return;
     const id = sectionState.ids[point.curveNumber] ?? null;
     const pointer = sectionState.pointer;
     // Only record here; sectionFrame applies it in the next animation frame (no restyle inside
@@ -1110,8 +1182,9 @@ function bindSpectrumSection() {
     sectionState.fallbackPick = {id, f: point.x, x: pointer.x, y: pointer.y, pending: true};
     scheduleSectionFrame();
   });
-  // No plotly_unhover handling: the section drawn under the pointer takes over Plotly's pick, so
-  // unhover would fire right after every update. sectionFrame clears the fallback hover instead.
+  // No plotly_unhover handling: sectionFrame forgets the fallback pick instead.
+  plot.on("plotly_relayouting", scheduleOverlayRedraw);
+  plot.on("plotly_relayout", scheduleOverlayRedraw);
 }
 {
   const plot = $("spectrum-plot");
@@ -1126,6 +1199,8 @@ function bindSpectrumSection() {
     sectionState.pointer = null;
     scheduleSectionFrame();
   });
+  plot.addEventListener("wheel", scheduleOverlayRedraw, {passive: true});
+  if (typeof ResizeObserver === "function") new ResizeObserver(scheduleOverlayRedraw).observe(plot);
   plot.addEventListener("pointerdown", (event) => { sectionState.down = {x: event.clientX, y: event.clientY}; }, true);
   // 3D click: the nearest curve within SECTION_HIT_PX, as R-3 clicks (plain focuses; Ctrl/Shift toggles).
   // Plotly's own plotly_click is ignored for the 3D spectrum (see bindChartClicks).
@@ -1140,7 +1215,6 @@ function bindSpectrumSection() {
       return;
     }
     // Fallback: the curve Plotly last reported under the pointer, if the click is near that spot.
-    // (plotly_click cannot be used: the section marker under the pointer takes the pick.)
     const pick = sectionState.fallbackPick;
     if (pick && Math.hypot(event.clientX - pick.x, event.clientY - pick.y) <= SECTION_HIT_PX) chartTrackClick(pick.id, event);
   });
@@ -1187,7 +1261,8 @@ async function exportChart(id, filename) {
       margin: {...plot.layout.margin, t: 100, b: 160},
       legend: {orientation: "h", y: -.18, x: 0, font: {size: 11}}};
     if (layout.scene && plot._fullLayout.scene) layout.scene = {...layout.scene, camera: plot._fullLayout.scene.camera};
-    const figure = {data: plot.data.filter((trace) => !trace.lensSection).map((trace) => ({...trace, showlegend: true})), layout};
+    // The R-4 section overlay is an SVG beside the plot, so it is not part of the exported figure.
+    const figure = {data: plot.data.map((trace) => ({...trace, showlegend: true})), layout};
     const url = await Plotly.toImage(figure, {format: "png", width: 1600, height: Math.max(850, plot.clientHeight * 1.4 + 180), scale: 1});
     $("export-image").src = url;
     $("export-download").href = url;

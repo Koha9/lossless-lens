@@ -89,3 +89,15 @@ test("C1 folder badges, help tips and the format note are localized", () => {
     "the extension list stays verbatim");
   assert.equal(translate("采样率 / 位深或编码", "en"), "采样率 / 位深或编码", "the unused legacy entry is gone");
 });
+
+test("R-4 section readout against the highlighted reference is localized", () => {
+  for (const source of [
+    "基准", "高于基准", "低于基准", "接近基准", "基准：01 Intro",
+    "未选基准：指向一条曲线", "基准曲线在此频率无值（高于其 Nyquist），不作比较",
+    "在 3D 频谱上移动鼠标查看截面；指向一条曲线即以它为基准。", "高于 Nyquist", "曲线已隐藏"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("基准：$1 专辑", "en"), "Reference: $1 专辑", "file names stay verbatim");
+});

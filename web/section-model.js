@@ -1,10 +1,11 @@
 "use strict";
 // R-4: pure helpers for the 3D spectrum frequency section. No DOM or Plotly access here, so the
-// rules run in Node: interpolation, adjacent-layer differences, segment coloring and the
-// screen <-> data projection used to follow the pointer and pick the nearest curve.
+// rules run in Node: interpolation, differences against the base (highlighted) curve, base
+// selection, overlay geometry and the screen <-> data projection used to follow the pointer and
+// pick the nearest curve.
 
 const LensSection = (() => {
-  // Neutral band for adjacent differences: |delta| < SECTION_THRESHOLD_DB is "flat".
+  // Neutral band for differences against the base: |delta| < SECTION_THRESHOLD_DB is "flat".
   const SECTION_THRESHOLD_DB = 0.5;
 
   // dB of one curve at frequency f by linear interpolation on its own frequency grid (ascending).
@@ -37,39 +38,54 @@ const LensSection = (() => {
     return "flat";
   }
 
-  // curves: one entry per track layer in display order, {frequencies, values} or null (hidden).
-  // Returns {f, values, segments}: values[i] is the dB of layer i+1 (or null), segments[i-1]
-  // compares layer i+1 with layer i ({from, to, delta, kind}) or is null when either is missing.
-  function computeSection(curves, f, threshold = SECTION_THRESHOLD_DB) {
-    const values = curves.map((curve) => curve ? valueAt(curve.frequencies, curve.values, f) : null);
-    const segments = [];
-    for (let i = 1; i < values.length; i++) {
-      const a = values[i - 1], b = values[i];
-      if (a === null || b === null) { segments.push(null); continue; }
-      const delta = roundDelta(b - a);
-      segments.push({from: i - 1, to: i, delta, kind: classifyDelta(delta, threshold)});
-    }
-    return {f, values, segments};
+  // Base selection for the section (R-4, owner decision 2026-12-03): the base is the curve under
+  // the pointer. Off the curves the previous base stays ("sticky") while the pointer is inside the
+  // plot; mode "none" drops it instead. Leaving the plot always clears it, and a base whose curve
+  // is gone (hidden, or the track list changed) is dropped. Returns a layer index or -1.
+  function selectBase({hitIndex = -1, previous = -1, inside = false, mode = "sticky", curves = []} = {}) {
+    if (!inside) return -1;
+    const usable = (index) => Number.isInteger(index) && index >= 0 && index < curves.length && Boolean(curves[index]);
+    if (usable(hitIndex)) return hitIndex;
+    return mode === "sticky" && usable(previous) ? previous : -1;
   }
 
-  // Plotly scatter3d data for a section: one trace per kind so every segment is a single solid
-  // color (segments separated by nulls), plus the points. Layer i sits at y = i + 1.
-  function sectionTraceData(section) {
-    const empty = () => ({x: [], y: [], z: []});
-    const lines = {up: empty(), down: empty(), flat: empty()};
-    for (const segment of section?.segments || []) {
-      if (!segment) continue;
-      const line = lines[segment.kind];
-      line.x.push(section.f, section.f, null);
-      line.y.push(segment.from + 1, segment.to + 1, null);
-      line.z.push(section.values[segment.from], section.values[segment.to], null);
-    }
-    const points = empty();
-    (section?.values || []).forEach((value, i) => {
-      if (value === null) return;
-      points.x.push(section.f); points.y.push(i + 1); points.z.push(value);
+  // curves: one entry per track layer in display order, {frequencies, values} or null (hidden).
+  // Every layer is compared with the base layer: delta = layer - base, rounded to 0.01 dB.
+  // Returns {f, values, baseIndex, baseValue, deltas, kinds}. values[i] is the dB of layer i+1 or
+  // null (above its Nyquist, or hidden). kinds[i] is null without a value, "base" for the base
+  // layer, "up" / "down" / "flat" against the base, or "none" when there is no base value at f
+  // (no base chosen, or f above the base's Nyquist). deltas[i] is set only for up/down/flat.
+  function computeBaseSection(curves, f, baseIndex = -1, threshold = SECTION_THRESHOLD_DB) {
+    const values = curves.map((curve) => curve ? valueAt(curve.frequencies, curve.values, f) : null);
+    const base = Number.isInteger(baseIndex) && baseIndex >= 0 && baseIndex < values.length ? baseIndex : -1;
+    const baseValue = base >= 0 ? values[base] : null;
+    const deltas = values.map((value, i) => value === null || baseValue === null || i === base ? null : roundDelta(value - baseValue));
+    const kinds = values.map((value, i) => {
+      if (value === null) return null;
+      if (i === base) return "base";
+      return deltas[i] === null ? "none" : classifyDelta(deltas[i], threshold);
     });
-    return {up: lines.up, down: lines.down, flat: lines.flat, points};
+    return {f, values, baseIndex: base, baseValue, deltas, kinds};
+  }
+
+  // Overlay geometry in data coordinates (x = f, y = layer, z = dB) for the screen overlay: the
+  // position plane across every layer and the full dB range, the base dB line on that plane, one
+  // stem per compared point down/up to the base dB, and the points. Layer i sits at y = i + 1.
+  function sectionOverlayGeometry(section, floor, top = 0) {
+    if (!section) return null;
+    const {f, values, kinds, baseValue} = section;
+    const count = values.length;
+    const low = .5, high = count + .5;
+    const plane = [[f, low, floor], [f, high, floor], [f, high, top], [f, low, top]];
+    const baseLine = baseValue === null ? null : [[f, low, baseValue], [f, high, baseValue]];
+    const stems = [], points = [];
+    values.forEach((value, i) => {
+      if (value === null) return;
+      const kind = kinds[i];
+      if (baseValue !== null && kind !== "base") stems.push({index: i, kind, from: [f, i + 1, baseValue], to: [f, i + 1, value]});
+      points.push({index: i, kind, at: [f, i + 1, value]});
+    });
+    return {plane, baseLine, stems, points};
   }
 
   // Screen projection for an orthographic (or perspective) gl3d camera. cameraParams holds
@@ -211,6 +227,6 @@ const LensSection = (() => {
     return removed;
   }
 
-  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
+  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
 })();
 if (typeof module !== "undefined") module.exports = LensSection;
