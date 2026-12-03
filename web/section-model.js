@@ -183,6 +183,34 @@ const LensSection = (() => {
     return {f, hit};
   }
 
-  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve};
+  // Plotly gl3d drag-delay workaround. Every restyle/react sets camera.mode, and that setter queues
+  // a camera keyframe at now + 500 ms; filtered-vector then drops rotation input stamped earlier,
+  // so a drag starts late. These helpers drop keyframes later than `now` from one filtered vector
+  // ({_time, _state, _velocity, dimension}) or from every component of camera.view._active.
+  // The newest keyframe that is not in the future, and at least one keyframe, are always kept.
+  // Anything that does not look like a filtered vector is left untouched. Returns frames removed.
+  function trimFutureKeyframes(vector, now) {
+    const time = vector?._time, stateValues = vector?._state, velocity = vector?._velocity;
+    const dimension = vector?.dimension;
+    if (!Array.isArray(time) || !Array.isArray(stateValues) || !Array.isArray(velocity)) return 0;
+    if (!Number.isInteger(dimension) || dimension <= 0 || !Number.isFinite(now)) return 0;
+    if (stateValues.length !== time.length * dimension || velocity.length !== time.length * dimension) return 0;
+    let removed = 0;
+    while (time.length > 1 && time[time.length - 1] > now) {
+      time.pop();
+      stateValues.length -= dimension;
+      velocity.length -= dimension;
+      removed++;
+    }
+    return removed;
+  }
+  function trimFutureCameraKeyframes(active, now) {
+    if (!active || typeof active !== "object") return 0;
+    let removed = 0;
+    for (const key of Object.keys(active)) removed += trimFutureKeyframes(active[key], now);
+    return removed;
+  }
+
+  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, computeSection, sectionTraceData, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
 })();
 if (typeof module !== "undefined") module.exports = LensSection;
