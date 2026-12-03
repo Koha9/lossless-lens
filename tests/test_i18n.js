@@ -137,3 +137,23 @@ test("v0.5.0 R-3 legend visibility toggles, show-all button and all-hidden empty
   assert.equal(translate("显示曲目：$1 专辑.flac", "en"), "Show track: $1 专辑.flac", "file names stay verbatim");
   assert.equal(translate("全部显示", "en"), "Show all");
 });
+
+test("v0.5.0 R-6 3D spectrum colors settings group is localized", () => {
+  for (const source of [
+    "3D 频谱配色",
+    "仅调整 3D 截面平面、差分线与基准点颜色和透明度；曲目曲线保持自动配色。",
+    "高于基准",
+    "低于基准",
+    "接近基准",
+    "基准线与点",
+    "截面平面色",
+    "平面透明度",
+    "差分与点透明度",
+    "恢复默认配色"
+  ]) {
+    assert.equal(/\p{Script=Han}/u.test(translate(source, "en")), false, source);
+    assert.equal(translate(source, "zh-CN"), source);
+  }
+  assert.equal(translate("3D 频谱配色", "en"), "3D spectrum colors");
+  assert.equal(translate("恢复默认配色", "en"), "Reset 3D colors");
+});

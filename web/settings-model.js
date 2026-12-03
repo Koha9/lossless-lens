@@ -12,6 +12,23 @@ const LensSettings = (() => {
   const SUSPICIOUS_THRESHOLD_MIN = 0;
   const SUSPICIOUS_THRESHOLD_MAX = 100;
 
+  // R-6 (v0.5.0): softened 3D frequency-section plane, difference, and reference defaults.
+  // Track curve colors stay automatic in TRACK_PALETTE and are never exposed in Settings.
+  const PLANE_OPACITY_MIN = 0.02;
+  const PLANE_OPACITY_MAX = 0.30;
+  const DIFF_OPACITY_MIN = 0.20;
+  const DIFF_OPACITY_MAX = 1.00;
+  const SECTION_COLORS_DEFAULT = Object.freeze({
+    planeColor: "#9ab6d6",
+    planeOpacity: 0.07,
+    diffOpacity: 0.78,
+    upColor: "#e07878",
+    downColor: "#6c96e0",
+    flatColor: "#7d8a92",
+    baseColor: "#cfd9df"
+  });
+  const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
   // First 8 entries preserve the original palette; 9–20 extend coverage to 20 tracks with
   // high contrast on #151c21 while staying clear of 3D section red/blue/gray/white tones.
   const TRACK_PALETTE = Object.freeze([
@@ -61,6 +78,71 @@ const LensSettings = (() => {
     const parsed = parseStrictInteger(value);
     if (parsed === null || parsed < SUSPICIOUS_THRESHOLD_MIN || parsed > SUSPICIOUS_THRESHOLD_MAX) return fallback;
     return parsed;
+  }
+
+  function clampNumber(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function roundOpacity(value) {
+    const rounded = Math.round(value * 100) / 100;
+    return Object.is(rounded, -0) ? 0 : rounded;
+  }
+
+  function isValidHexColor(value) {
+    return typeof value === "string" && HEX_COLOR_RE.test(value.trim());
+  }
+
+  function parseHexColor(value, fallback) {
+    return isValidHexColor(value) ? value.trim().toLowerCase() : fallback;
+  }
+
+  function parseOpacity(value, min, max, fallback) {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return fallback;
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return fallback;
+    return roundOpacity(clampNumber(numeric, min, max));
+  }
+
+  function normalizeSectionColors(raw) {
+    const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    return {
+      planeColor: parseHexColor(source.planeColor, SECTION_COLORS_DEFAULT.planeColor),
+      planeOpacity: parseOpacity(source.planeOpacity, PLANE_OPACITY_MIN, PLANE_OPACITY_MAX, SECTION_COLORS_DEFAULT.planeOpacity),
+      diffOpacity: parseOpacity(source.diffOpacity, DIFF_OPACITY_MIN, DIFF_OPACITY_MAX, SECTION_COLORS_DEFAULT.diffOpacity),
+      upColor: parseHexColor(source.upColor, SECTION_COLORS_DEFAULT.upColor),
+      downColor: parseHexColor(source.downColor, SECTION_COLORS_DEFAULT.downColor),
+      flatColor: parseHexColor(source.flatColor, SECTION_COLORS_DEFAULT.flatColor),
+      baseColor: parseHexColor(source.baseColor, SECTION_COLORS_DEFAULT.baseColor)
+    };
+  }
+
+  function hexToRgba(hex, alpha, fallbackHex = SECTION_COLORS_DEFAULT.planeColor) {
+    const safeHex = parseHexColor(hex, fallbackHex);
+    const r = parseInt(safeHex.slice(1, 3), 16);
+    const g = parseInt(safeHex.slice(3, 5), 16);
+    const b = parseInt(safeHex.slice(5, 7), 16);
+    const a = Number.isFinite(alpha) ? roundOpacity(clampNumber(alpha, 0, 1)) : 1;
+    return `rgba(${r}, ${g}, ${b}, ${a})`;
+  }
+
+  function sectionColorCssVars(raw) {
+    const colors = normalizeSectionColors(raw);
+    const planeStrokeOpacity = roundOpacity(clampNumber(colors.planeOpacity * 4.85, 0.12, 0.85));
+    const flatOpacity = roundOpacity(clampNumber(colors.diffOpacity * 0.87, 0.15, 1.00));
+    const baseLineOpacity = roundOpacity(clampNumber(colors.diffOpacity * 0.92, 0.15, 1.00));
+    return {
+      "--section-plane-color": colors.planeColor,
+      "--section-plane-fill": hexToRgba(colors.planeColor, colors.planeOpacity, SECTION_COLORS_DEFAULT.planeColor),
+      "--section-plane-stroke": hexToRgba(colors.planeColor, planeStrokeOpacity, SECTION_COLORS_DEFAULT.planeColor),
+      "--section-up": colors.upColor,
+      "--section-down": colors.downColor,
+      "--section-flat": colors.flatColor,
+      "--section-base": colors.baseColor,
+      "--section-diff-opacity": String(colors.diffOpacity),
+      "--section-flat-opacity": String(flatOpacity),
+      "--section-base-line-opacity": String(baseLineOpacity)
+    };
   }
 
   function hslToHex(h, s, l) {
@@ -139,12 +221,22 @@ const LensSettings = (() => {
     SUSPICIOUS_THRESHOLD_DEFAULT,
     SUSPICIOUS_THRESHOLD_MIN,
     SUSPICIOUS_THRESHOLD_MAX,
+    PLANE_OPACITY_MIN,
+    PLANE_OPACITY_MAX,
+    DIFF_OPACITY_MIN,
+    DIFF_OPACITY_MAX,
+    SECTION_COLORS_DEFAULT,
     TRACK_PALETTE,
     isValidCompareLimit,
     parseCompareLimit,
     clampCompareLimit,
     shouldWarnCompareLimit,
     parseSuspiciousThreshold,
+    isValidHexColor,
+    parseHexColor,
+    normalizeSectionColors,
+    hexToRgba,
+    sectionColorCssVars,
     trackPaletteColor,
     spectrogramGridLayout
   };
