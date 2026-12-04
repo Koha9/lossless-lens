@@ -8,6 +8,19 @@ import os
 import stat
 import uuid
 
+COPY_CHUNK_SIZE = 1024 * 1024
+
+
+def _resolve_target_folder(target_folder: str, relative_error: str) -> Path:
+    target = Path(target_folder)
+    if not target.is_absolute():
+        raise ValueError(relative_error)
+    reject_links(target)
+    target = target.resolve()
+    if target.exists() and not target.is_dir():
+        raise ValueError("目标路径不是文件夹。")
+    return target
+
 
 @dataclass
 class Transfer:
@@ -66,13 +79,7 @@ class FolderTransfer:
 
 
 def plan_folders(tracks, source_root, target_folder, keep_structure, registry):
-    target = Path(target_folder)
-    if not target.is_absolute():
-        raise ValueError("目标文件夹必须是完整路径。")
-    reject_links(target)
-    target = target.resolve()
-    if target.exists() and not target.is_dir():
-        raise ValueError("目标路径不是文件夹。")
+    target = _resolve_target_folder(target_folder, "目标文件夹必须是完整路径。")
     roots = sorted({path.parent for _, path, _ in tracks}, key=lambda p: (len(p.parts), str(p)))
     sources = []
     for source in roots:
@@ -103,6 +110,59 @@ def actual_paths(root):
     return [str(root), *(str(p) for p in sorted(root.rglob("*")))]
 
 
+def _write_transfer_journal(journal: Path, plan: FolderTransfer, operation: str) -> None:
+    # A durable recovery record precedes all destination writes. It is
+    # retained on failures and abrupt process termination.
+    with journal.open("x", encoding="utf-8") as stream:
+        json.dump({"source": str(plan.source), "destination": str(plan.destination),
+                   "operation": operation, "phase": "incomplete; inspect source and destination",
+                   "source_manifest": plan.snapshot}, stream, ensure_ascii=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _copy_folder_entries(plan: FolderTransfer) -> None:
+    for relative, directory, *_ in plan.snapshot:
+        source, destination = plan.source / relative, plan.destination / relative
+        reject_links(source)
+        reject_links(destination)
+        if directory:
+            if relative != ".":
+                destination.mkdir()
+        else:
+            with source.open("rb") as incoming, destination.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing, length=COPY_CHUNK_SIZE)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
+            shutil.copystat(source, destination)
+    for relative, directory, *_ in reversed(plan.snapshot):
+        if directory:
+            shutil.copystat(plan.source / relative, plan.destination / relative)
+
+
+def _verify_folder_digests(plan: FolderTransfer) -> None:
+    # Verify bytes as well as successful writes before deleting anything.
+    for row in plan.snapshot:
+        if not row[1]:
+            with (plan.destination / row[0]).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != row[-1]:
+                    raise ValueError("目标内容校验失败，源已保留。")
+
+
+def _remove_folder_sources(plan: FolderTransfer) -> None:
+    for row in reversed(plan.snapshot):
+        source = plan.source / row[0]
+        reject_links(source)
+        if row[1]:
+            source.rmdir()
+        else:
+            # Do not delete a file changed after the copy verification.
+            current = inventory(source)[0]
+            if current[1:] != row[1:]:
+                raise ValueError(f"源文件已变化，保留：{source}")
+            source.unlink()
+
+
 def execute_folders(plans, operation):
     results = []
     for plan in plans:
@@ -116,54 +176,17 @@ def execute_folders(plans, operation):
             if inventory(plan.source) != plan.snapshot:
                 raise ValueError("源目录已变化，请重新预览。")
             plan.destination.parent.mkdir(parents=True, exist_ok=True)
-            # A durable recovery record precedes all destination writes. It is
-            # retained on failures and abrupt process termination.
             journal = plan.destination.parent / f".lossless-lens-transfer-{uuid.uuid4().hex}.json"
-            with journal.open("x", encoding="utf-8") as stream:
-                json.dump({"source": str(plan.source), "destination": str(plan.destination),
-                           "operation": operation, "phase": "incomplete; inspect source and destination",
-                           "source_manifest": plan.snapshot}, stream, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
+            _write_transfer_journal(journal, plan, operation)
             plan.destination.mkdir()  # atomic reservation, never merge
             created = True
-            for relative, directory, *_ in plan.snapshot:
-                source, destination = plan.source / relative, plan.destination / relative
-                reject_links(source)
-                reject_links(destination)
-                if directory:
-                    if relative != ".":
-                        destination.mkdir()
-                else:
-                    with source.open("rb") as incoming, destination.open("xb") as outgoing:
-                        shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
-                        outgoing.flush()
-                        os.fsync(outgoing.fileno())
-                    shutil.copystat(source, destination)
-            for relative, directory, *_ in reversed(plan.snapshot):
-                if directory:
-                    shutil.copystat(plan.source / relative, plan.destination / relative)
+            _copy_folder_entries(plan)
             if inventory(plan.source) != plan.snapshot:
                 raise ValueError("源目录在复制期间变化，已保留源，请重新预览。")
-            # Verify bytes as well as successful writes before deleting anything.
-            for row in plan.snapshot:
-                if not row[1]:
-                    with (plan.destination / row[0]).open("rb") as stream:
-                        if hashlib.file_digest(stream, "sha256").hexdigest() != row[-1]:
-                            raise ValueError("目标内容校验失败，源已保留。")
+            _verify_folder_digests(plan)
             complete = True
             if operation == "move":
-                for row in reversed(plan.snapshot):
-                    source = plan.source / row[0]
-                    reject_links(source)
-                    if row[1]:
-                        source.rmdir()
-                    else:
-                        # Do not delete a file changed after the copy verification.
-                        current = inventory(source)[0]
-                        if current[1:] != row[1:]:
-                            raise ValueError(f"源文件已变化，保留：{source}")
-                        source.unlink()
+                _remove_folder_sources(plan)
             result["status"] = "moved" if operation == "move" else "copied"
             journal.unlink()
             journal = None
@@ -180,13 +203,7 @@ def execute_folders(plans, operation):
 
 
 def plan_transfers(tracks, source_root: Path, target_folder: str, keep_structure: bool):
-    target = Path(target_folder)
-    if not target.is_absolute():
-        raise ValueError("目标文件夹必须是完整路径（盘符路径或 UNC 路径）。")
-    reject_links(target)
-    target = target.resolve()
-    if target.exists() and not target.is_dir():
-        raise ValueError("目标路径不是文件夹。")
+    target = _resolve_target_folder(target_folder, "目标文件夹必须是完整路径（盘符路径或 UNC 路径）。")
     plans, destinations = [], set()
     for track_id, source, fingerprint in tracks:
         reject_links(source)
@@ -222,7 +239,7 @@ def execute_transfers(plans, operation):
                 # appears after the batch's conflict check.
                 with plan.destination.open("xb") as destination:
                     created = True
-                    shutil.copyfileobj(source, destination, length=1024 * 1024)
+                    shutil.copyfileobj(source, destination, length=COPY_CHUNK_SIZE)
             after = plan.source.stat()
             if (after.st_size, after.st_mtime_ns) != plan.fingerprint:
                 raise ValueError("源文件在处理过程中发生变化，已保留源文件，请重新分析。")

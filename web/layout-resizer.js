@@ -60,20 +60,22 @@ const LensLayout = (() => {
     return {min: LIBRARY_MIN, max};
   }
 
+  function clampDimension(value, min, max) {
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    return Math.min(max, Math.max(min, Math.round(value)));
+  }
+
   function clampLibraryWidth(width, viewportWidth, splitterWidth = SPLITTER_WIDTH) {
-    if (typeof width !== "number" || !Number.isFinite(width)) return null;
     const {min, max} = libraryWidthBounds(viewportWidth, splitterWidth);
-    return Math.min(max, Math.max(min, Math.round(width)));
+    return clampDimension(width, min, max);
   }
 
   function clampSpectrumHeight(height) {
-    if (typeof height !== "number" || !Number.isFinite(height)) return null;
-    return Math.min(SPECTRUM_HEIGHT_MAX, Math.max(SPECTRUM_HEIGHT_MIN, Math.round(height)));
+    return clampDimension(height, SPECTRUM_HEIGHT_MIN, SPECTRUM_HEIGHT_MAX);
   }
 
   function clampSpectrogramHeight(height) {
-    if (typeof height !== "number" || !Number.isFinite(height)) return null;
-    return Math.min(SPECTROGRAM_HEIGHT_MAX, Math.max(SPECTROGRAM_HEIGHT_MIN, Math.round(height)));
+    return clampDimension(height, SPECTROGRAM_HEIGHT_MIN, SPECTROGRAM_HEIGHT_MAX);
   }
 
   function parseStoredDimension(value, min, max) {

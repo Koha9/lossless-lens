@@ -1,51 +1,83 @@
 "use strict";
 
+// === State & Configuration ===
 const $ = (id) => document.getElementById(id);
 const t = LensI18n.translate;
 const setText = LensI18n.text;
 LensI18n.init();
+
 const colorscale = [[0, "#121725"], [.22, "#20334f"], [.45, "#286686"], [.65, "#37a6a2"], [.84, "#a8dd75"], [1, "#ffe59a"]];
-const state = {tracks: [], selected: new Set(), data: new Map(), errors: new Map(), displayed: [], mode: "2d", busy: false, cameraRevision: 0};
-state.reports = new Map();
-state.pending = new Set();
-state.activeIds = new Set();
-state.analysisWorkers = 1;
-state.settingsReady = false;
-state.settingsSaving = false;
-state.suspiciousThreshold = LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT;
-state.compareLimit = LensSettings.COMPARE_LIMIT_DEFAULT;
 const SECTION_COLORS_STORAGE_KEY = "lossless-lens-3d-colors";
-const SECTION_COLOR_INPUT_IDS = [
-  "color-section-up",
-  "color-section-down",
-  "color-section-flat",
-  "color-section-base",
-  "color-section-plane",
-  "opacity-section-plane",
-  "opacity-section-diff"
+const SECTION_COLOR_CONTROLS = [
+  {key: "upColor", inputId: "color-section-up", readoutId: "color-section-up-hex", type: "color"},
+  {key: "downColor", inputId: "color-section-down", readoutId: "color-section-down-hex", type: "color"},
+  {key: "flatColor", inputId: "color-section-flat", readoutId: "color-section-flat-hex", type: "color"},
+  {key: "baseColor", inputId: "color-section-base", readoutId: "color-section-base-hex", type: "color"},
+  {key: "planeColor", inputId: "color-section-plane", readoutId: "color-section-plane-hex", type: "color"},
+  {key: "planeOpacity", inputId: "opacity-section-plane", readoutId: "opacity-section-plane-value", type: "opacity"},
+  {key: "diffOpacity", inputId: "opacity-section-diff", readoutId: "opacity-section-diff-value", type: "opacity"}
 ];
-state.sectionColors = LensSettings.normalizeSectionColors(null);
-state.layout = LensLayout.createEmptyLayout();
+const SECTION_COLOR_INPUT_IDS = SECTION_COLOR_CONTROLS.map((control) => control.inputId);
+const plotConfig = {responsive: true, displaylogo: false, scrollZoom: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "toImage"], doubleClick: "reset"};
+
+const state = {
+  // Library & selection
+  tracks: [],
+  selected: new Set(),
+  libraryView: "tree",
+  expandedFolders: new Set(),
+  selectionAnchor: null,
+  lastClickedId: null, // R-5: last track clicked in the list; the info bar falls back to it.
+
+  // Analysis & transfer
+  data: new Map(),
+  errors: new Map(),
+  reports: new Map(),
+  infos: new Map(), // R-5: analysis `info` per track id, kept by both Analyze selected and Compare.
+  pending: new Set(),
+  activeIds: new Set(),
+  busy: false,
+  analyzing: false,
+  stopRequested: false,
+  transferRunning: false,
+  transferDone: false,
+
+  // Settings & layout
+  analysisWorkers: 1,
+  settingsReady: false,
+  settingsSaving: false,
+  suspiciousThreshold: LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT,
+  compareLimit: LensSettings.COMPARE_LIMIT_DEFAULT,
+  sectionColors: LensSettings.normalizeSectionColors(null),
+  layout: LensLayout.createEmptyLayout(),
+
+  // Charts & focus
+  displayed: [],
+  mode: "2d",
+  cameraRevision: 0,
+  focusId: null, // R-3: track focused from a chart or the legend.
+  hiddenIds: new Set(), // R-3: tracks hidden in both 2D/3D spectrum and spectrogram.
+  highlightId: null // U-3: track highlighted while hovering its legend item.
+};
+
 let pendingLayoutReset = false;
-state.transferRunning = false;
-state.transferDone = false;
-state.stopRequested = false;
-state.analyzing = false;
-state.libraryView = "tree";
-state.expandedFolders = new Set();
-state.selectionAnchor = null;
-state.focusId = null; // R-3: track focused from a chart or the legend.
-state.hiddenIds = new Set(); // R-3: tracks hidden in both 2D/3D spectrum and spectrogram.
-state.highlightId = null; // U-3: track highlighted while hovering its legend item.
-state.infos = new Map(); // R-5: analysis `info` per track id, kept by both Analyze selected and Compare.
-state.lastClickedId = null; // R-5: last track clicked in the list; the info bar falls back to it.
 let folderBadges = [];
 let pendingShiftClick = false;
-try { if (localStorage.getItem("flac-library-view") === "list") state.libraryView = "list"; } catch { /* Storage can be disabled. */ }
-const plotConfig = {responsive: true, displaylogo: false, scrollZoom: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "toImage"], doubleClick: "reset"};
 let renderPending = false;
 let renderPromise = null;
 let libraryRenderPending = false;
+
+// === Storage, DOM & API Helpers ===
+function readStorage(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeStorage(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* Storage can be disabled. */ }
+}
+function removeStorage(key) {
+  try { localStorage.removeItem(key); } catch { /* Storage can be disabled. */ }
+}
+if (readStorage("flac-library-view") === "list") state.libraryView = "list";
 
 function scheduleLibraryRender() {
   if (libraryRenderPending) return;
@@ -70,6 +102,9 @@ function shortName(name, size = 40) {
   const stem = name.replace(/\.(flac|wav|wave|aiff?|aifc|mp[23]|m4[ab]|aac|og[ag]|opus|wma|ape|wv|caf)$/i, "");
   return stem.length > size ? `${stem.slice(0, size - 1)}…` : stem;
 }
+function hasVisibleDisplayedTracks() {
+  return state.displayed.length > 0 && !allTracksHidden(state.displayed, state.hiddenIds);
+}
 async function api(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) {
@@ -78,9 +113,13 @@ async function api(url, options) {
   }
   return response.json();
 }
+function apiJson(url, method, payload) {
+  return api(url, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+}
+
+// === Settings & 3D Section Colors ===
 async function applyAnalysisWorkers(workers) {
-  const settings = await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({analysis_workers: workers})});
+  const settings = await apiJson("/api/settings", "PUT", {analysis_workers: workers});
   state.analysisWorkers = settings.analysis_workers;
   $("analysis-workers").value = String(state.analysisWorkers);
 }
@@ -88,10 +127,10 @@ function updateCompareLimitWarning() {
   $("compare-limit-warning").hidden = !LensSettings.shouldWarnCompareLimit($("compare-limit").value);
 }
 function loadSavedSectionColors() {
-  try {
-    const raw = localStorage.getItem(SECTION_COLORS_STORAGE_KEY);
-    if (raw) return LensSettings.normalizeSectionColors(JSON.parse(raw));
-  } catch { /* Storage can be disabled or contain invalid JSON. */ }
+  const raw = readStorage(SECTION_COLORS_STORAGE_KEY);
+  if (raw) {
+    try { return LensSettings.normalizeSectionColors(JSON.parse(raw)); } catch { /* Ignore corrupt JSON. */ }
+  }
   return LensSettings.normalizeSectionColors(null);
 }
 function applySectionColors(colors) {
@@ -103,52 +142,35 @@ function formatPercent(ratio) {
   return `${Math.round(ratio * 100)}%`;
 }
 function syncSectionColorReadouts(colors) {
-  $("color-section-up-hex").textContent = colors.upColor;
-  $("color-section-down-hex").textContent = colors.downColor;
-  $("color-section-flat-hex").textContent = colors.flatColor;
-  $("color-section-base-hex").textContent = colors.baseColor;
-  $("color-section-plane-hex").textContent = colors.planeColor;
-  $("opacity-section-plane-value").textContent = formatPercent(colors.planeOpacity);
-  $("opacity-section-diff-value").textContent = formatPercent(colors.diffOpacity);
+  for (const {key, readoutId, type} of SECTION_COLOR_CONTROLS) {
+    $(readoutId).textContent = type === "opacity" ? formatPercent(colors[key]) : colors[key];
+  }
 }
 function populateSectionColorInputs(colors) {
   const normalized = LensSettings.normalizeSectionColors(colors);
-  $("color-section-up").value = normalized.upColor;
-  $("color-section-down").value = normalized.downColor;
-  $("color-section-flat").value = normalized.flatColor;
-  $("color-section-base").value = normalized.baseColor;
-  $("color-section-plane").value = normalized.planeColor;
-  $("opacity-section-plane").value = String(normalized.planeOpacity);
-  $("opacity-section-diff").value = String(normalized.diffOpacity);
+  for (const {key, inputId} of SECTION_COLOR_CONTROLS) {
+    $(inputId).value = String(normalized[key]);
+  }
   syncSectionColorReadouts(normalized);
 }
 function readSectionColorInputs() {
-  return LensSettings.normalizeSectionColors({
-    upColor: $("color-section-up").value,
-    downColor: $("color-section-down").value,
-    flatColor: $("color-section-flat").value,
-    baseColor: $("color-section-base").value,
-    planeColor: $("color-section-plane").value,
-    planeOpacity: $("opacity-section-plane").value,
-    diffOpacity: $("opacity-section-diff").value
-  });
+  const raw = {};
+  for (const {key, inputId} of SECTION_COLOR_CONTROLS) raw[key] = $(inputId).value;
+  return LensSettings.normalizeSectionColors(raw);
 }
 function previewSectionColorInputs() {
   const preview = readSectionColorInputs();
   syncSectionColorReadouts(preview);
   applySectionColors(preview);
 }
+
+// === Workspace Layout & Plot Resize ===
 function loadSavedLayout() {
-  try {
-    return LensLayout.parseLayoutJson(localStorage.getItem(LensLayout.STORAGE_KEY));
-  } catch { /* Storage can be disabled or contain invalid JSON. */ }
-  return LensLayout.createEmptyLayout();
+  return LensLayout.parseLayoutJson(readStorage(LensLayout.STORAGE_KEY));
 }
 function saveLayout(layout) {
-  try {
-    if (LensLayout.isDefaultLayout(layout)) localStorage.removeItem(LensLayout.STORAGE_KEY);
-    else localStorage.setItem(LensLayout.STORAGE_KEY, LensLayout.serializeLayout(layout));
-  } catch { /* Optional preferences. */ }
+  if (LensLayout.isDefaultLayout(layout)) removeStorage(LensLayout.STORAGE_KEY);
+  else writeStorage(LensLayout.STORAGE_KEY, LensLayout.serializeLayout(layout));
 }
 function defaultSpectrogramHeight(mode = state.mode) {
   if (mode === "3d") return LensLayout.SPECTROGRAM_DEFAULT_3D;
@@ -157,32 +179,25 @@ function defaultSpectrogramHeight(mode = state.mode) {
   const mobile = $("spectrogram-plot").clientWidth < LensLayout.SPECTROGRAM_TWO_COL_THRESHOLD;
   return LensSettings.spectrogramGridLayout(visibleCount, {mobile}).plotHeight;
 }
+function setSplitterAria(node, min, max, value) {
+  if (!node) return;
+  node.setAttribute("aria-valuemin", String(min));
+  node.setAttribute("aria-valuemax", String(max));
+  node.setAttribute("aria-valuenow", String(value));
+}
 function updateSplitterAria(layout = state.layout) {
-  const libSplitter = $("splitter-library");
-  if (libSplitter) {
-    const bounds = LensLayout.libraryWidthBounds(window.innerWidth);
-    const libRect = document.querySelector(".library")?.getBoundingClientRect();
-    const libValue = libRect && libRect.width > 0 ? Math.round(libRect.width) : (layout.libraryWidth ?? bounds.min);
-    libSplitter.setAttribute("aria-valuemin", String(bounds.min));
-    libSplitter.setAttribute("aria-valuemax", String(bounds.max));
-    libSplitter.setAttribute("aria-valuenow", String(libValue));
-  }
-  const specSplitter = $("splitter-spectrum");
-  if (specSplitter) {
-    const specRect = $("spectrum-plot")?.getBoundingClientRect();
-    const specValue = specRect && specRect.height > 0 ? Math.round(specRect.height) : LensLayout.getSpectrumHeight(layout, state.mode);
-    specSplitter.setAttribute("aria-valuemin", String(LensLayout.SPECTRUM_HEIGHT_MIN));
-    specSplitter.setAttribute("aria-valuemax", String(LensLayout.SPECTRUM_HEIGHT_MAX));
-    specSplitter.setAttribute("aria-valuenow", String(specValue));
-  }
-  const gramSplitter = $("splitter-spectrogram");
-  if (gramSplitter) {
-    const gramRect = $("spectrogram-plot")?.getBoundingClientRect();
-    const gramValue = gramRect && gramRect.height > 0 ? Math.round(gramRect.height) : LensLayout.getSpectrogramHeight(layout, state.mode, defaultSpectrogramHeight());
-    gramSplitter.setAttribute("aria-valuemin", String(LensLayout.SPECTROGRAM_HEIGHT_MIN));
-    gramSplitter.setAttribute("aria-valuemax", String(LensLayout.SPECTROGRAM_HEIGHT_MAX));
-    gramSplitter.setAttribute("aria-valuenow", String(gramValue));
-  }
+  const bounds = LensLayout.libraryWidthBounds(window.innerWidth);
+  const libRect = document.querySelector(".library")?.getBoundingClientRect();
+  const libValue = libRect && libRect.width > 0 ? Math.round(libRect.width) : (layout.libraryWidth ?? bounds.min);
+  setSplitterAria($("splitter-library"), bounds.min, bounds.max, libValue);
+
+  const specRect = $("spectrum-plot")?.getBoundingClientRect();
+  const specValue = specRect && specRect.height > 0 ? Math.round(specRect.height) : LensLayout.getSpectrumHeight(layout, state.mode);
+  setSplitterAria($("splitter-spectrum"), LensLayout.SPECTRUM_HEIGHT_MIN, LensLayout.SPECTRUM_HEIGHT_MAX, specValue);
+
+  const gramRect = $("spectrogram-plot")?.getBoundingClientRect();
+  const gramValue = gramRect && gramRect.height > 0 ? Math.round(gramRect.height) : LensLayout.getSpectrogramHeight(layout, state.mode, defaultSpectrogramHeight());
+  setSplitterAria($("splitter-spectrogram"), LensLayout.SPECTROGRAM_HEIGHT_MIN, LensLayout.SPECTROGRAM_HEIGHT_MAX, gramValue);
 }
 function applyLibraryWidth(layout = state.layout) {
   const workspace = document.querySelector(".workspace");
@@ -208,30 +223,23 @@ function applyLayoutSizes(layout = state.layout) {
 }
 let plotResizeFrame = 0;
 let pendingPlotResize = {spectrum: false, spectrogram: false};
+function resizeSinglePlot(id, {hiddenNode = $(id), redrawOverlay = false} = {}) {
+  const plot = $(id);
+  if (!plot || hiddenNode?.hidden || !plot.data) return;
+  const is3d = state.mode === "3d";
+  if (is3d) syncSceneView(id);
+  Promise.resolve(Plotly.Plots.resize(plot)).then(() => {
+    if (state.mode === "3d") {
+      trimFutureCamera(id);
+      if (redrawOverlay) scheduleOverlayRedraw();
+    }
+  }).catch(() => {});
+  if (is3d && redrawOverlay) scheduleOverlayRedraw();
+}
 function resizeDisplayedPlots({spectrum = false, spectrogram = false} = {}) {
-  if (!window.Plotly || !state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
-  if (spectrum) {
-    const plot = $("spectrum-plot");
-    if (plot && !$("spectrum-stage").hidden && plot.data) {
-      if (state.mode === "3d") syncSceneView("spectrum-plot");
-      Promise.resolve(Plotly.Plots.resize(plot)).then(() => {
-        if (state.mode === "3d") {
-          trimFutureCamera("spectrum-plot");
-          scheduleOverlayRedraw();
-        }
-      }).catch(() => {});
-      if (state.mode === "3d") scheduleOverlayRedraw();
-    }
-  }
-  if (spectrogram) {
-    const plot = $("spectrogram-plot");
-    if (plot && !plot.hidden && plot.data) {
-      if (state.mode === "3d") syncSceneView("spectrogram-plot");
-      Promise.resolve(Plotly.Plots.resize(plot)).then(() => {
-        if (state.mode === "3d") trimFutureCamera("spectrogram-plot");
-      }).catch(() => {});
-    }
-  }
+  if (!window.Plotly || !hasVisibleDisplayedTracks()) return;
+  if (spectrum) resizeSinglePlot("spectrum-plot", {hiddenNode: $("spectrum-stage"), redrawOverlay: true});
+  if (spectrogram) resizeSinglePlot("spectrogram-plot");
 }
 function schedulePlotResize(targets) {
   if (targets.spectrum) pendingPlotResize.spectrum = true;
@@ -245,7 +253,7 @@ function schedulePlotResize(targets) {
   });
 }
 function syncPlotsAfterLibraryWidthChange(beforePlotWidth) {
-  if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
+  if (!hasVisibleDisplayedTracks()) return;
   const afterPlotWidth = $("spectrogram-plot").clientWidth;
   if (state.mode === "2d" && LensLayout.crossedSpectrogramColumnThreshold(beforePlotWidth, afterPlotWidth)) {
     scheduleRender().catch(renderError);
@@ -253,13 +261,16 @@ function syncPlotsAfterLibraryWidthChange(beforePlotWidth) {
     resizeDisplayedPlots({spectrum: true, spectrogram: true});
   }
 }
-function resetAllWorkspaceLayout() {
+function commitWorkspaceLayoutReset() {
   const beforePlotWidth = $("spectrogram-plot").clientWidth;
   pendingLayoutReset = false;
   state.layout = LensLayout.resetAllLayout();
   saveLayout(state.layout);
   applyLayoutSizes(state.layout);
   syncPlotsAfterLibraryWidthChange(beforePlotWidth);
+}
+function resetAllWorkspaceLayout() {
+  commitWorkspaceLayoutReset();
   setText($("layout-reset-feedback"), "已恢复默认分区大小");
 }
 function rollbackSettingsPreviews() {
@@ -313,20 +324,11 @@ async function saveSettings() {
     state.compareLimit = compareLimit;
     state.sectionColors = sectionColors;
     applySectionColors(state.sectionColors);
-    if (pendingLayoutReset) {
-      const beforePlotWidth = $("spectrogram-plot").clientWidth;
-      pendingLayoutReset = false;
-      state.layout = LensLayout.resetAllLayout();
-      saveLayout(state.layout);
-      applyLayoutSizes(state.layout);
-      syncPlotsAfterLibraryWidthChange(beforePlotWidth);
-    }
-    try {
-      if (workersChanged) localStorage.setItem("flac-analysis-workers", String(state.analysisWorkers));
-      localStorage.setItem("flac-suspicious-threshold", String(state.suspiciousThreshold));
-      localStorage.setItem("flac-compare-limit", String(state.compareLimit));
-      localStorage.setItem(SECTION_COLORS_STORAGE_KEY, JSON.stringify(state.sectionColors));
-    } catch { /* Optional preferences. */ }
+    if (pendingLayoutReset) commitWorkspaceLayoutReset();
+    if (workersChanged) writeStorage("flac-analysis-workers", String(state.analysisWorkers));
+    writeStorage("flac-suspicious-threshold", String(state.suspiciousThreshold));
+    writeStorage("flac-compare-limit", String(state.compareLimit));
+    writeStorage(SECTION_COLORS_STORAGE_KEY, JSON.stringify(state.sectionColors));
     $("settings-dialog").close();
     updateSelection();
     if (!state.busy || workersChanged) {
@@ -343,6 +345,7 @@ async function saveSettings() {
     if (!$("settings-dialog").open) $("open-settings").focus();
   }
 }
+// === Selection & File Transfer ===
 function setBusy(value) {
   state.busy = value;
   $("scan-button").disabled = value;
@@ -444,11 +447,10 @@ async function previewTransfer() {
   state.transferRunning = true;
   state.transferPreview = null;
   setBusy(true);
-  updateTransferControls();
   $("transfer-error").hidden = true;
   try {
     const body = transferBody();
-    const preview = await api("/api/tracks/transfer/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const preview = await apiJson("/api/tracks/transfer/preview", "POST", body);
     state.transferPreview = {body, preview};
     $("transfer-preview").replaceChildren();
     for (const unit of preview.units) {
@@ -465,7 +467,6 @@ async function previewTransfer() {
   } finally {
     state.transferRunning = false;
     setBusy(false);
-    updateTransferControls();
   }
 }
 function openTransfer() {
@@ -479,7 +480,6 @@ function openTransfer() {
   $("transfer-error").hidden = true;
   setText($("transfer-status"), "");
   $("transfer-results").replaceChildren();
-  updateTransferControls();
   updateTransferPreview();
   $("transfer-dialog").showModal();
 }
@@ -492,11 +492,10 @@ async function executeTransfer() {
   const verb = operation === "move" ? "移动" : "复制";
   state.transferRunning = true;
   setBusy(true);
-  updateTransferControls();
   $("transfer-error").hidden = true;
   setText($("transfer-status"), `正在${verb} ${body.track_ids.length} 首曲目…`);
   try {
-    const response = await api("/api/tracks/transfer", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const response = await apiJson("/api/tracks/transfer", "POST", body);
     state.transferDone = true;
     const moved = new Set(response.removed_track_ids);
     for (const id of moved) {
@@ -539,9 +538,10 @@ async function executeTransfer() {
   } finally {
     state.transferRunning = false;
     setBusy(false);
-    updateTransferControls();
   }
 }
+
+// === Library Tree & Track Info ===
 function paintResult(node, result) {
   node.dataset.analysisStatus = result.status;
   if (result.score !== null && result.score !== undefined) {
@@ -721,9 +721,10 @@ function renderLibrary() {
         });
         const copy = element("span", "folder-copy");
         copy.append(element("span", "folder-name", child.name));
-        const aggregate = summarizeResults(ids.map(reportFor));
+        const folderResults = ids.map(reportFor);
+        const aggregate = summarizeResults(folderResults);
         paintResult(summary, aggregate);
-        const status = element("span", "analysis-badge", folderBadgeText(ids.map(reportFor)));
+        const status = element("span", "analysis-badge", folderBadgeText(folderResults));
         LensI18n.attribute(status, "title", aggregate.label);
         copy.append(status);
         LensI18n.attribute(summary, "title", `${child.key.slice(1)} · 勾选包含全部子文件（含搜索隐藏项）；颜色取已完成文件中的最高评分`);
@@ -750,15 +751,17 @@ function renderLibrary() {
 }
 function setLibraryView(view) {
   state.libraryView = view;
-  try { localStorage.setItem("flac-library-view", view); } catch { /* Optional preference only. */ }
+  writeStorage("flac-library-view", view);
   renderLibrary();
 }
+
+// === Scan, Batch Analysis & Compare ===
 async function scan() {
   if (state.busy) return;
   setBusy(true);
   message("正在扫描音频文件夹…", "busy");
   try {
-    const result = await api("/api/scan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({folder: $("folder").value.trim()})});
+    const result = await apiJson("/api/scan", "POST", {folder: $("folder").value.trim()});
     state.tracks = result.tracks;
     state.folder = result.folder;
     state.selected = new Set();
@@ -890,6 +893,7 @@ async function compare() {
     setBusy(false);
   }
 }
+// === Charts (2D / 3D Spectrum & Spectrogram) & Scene Camera ===
 function setMode(mode) {
   if (state.busy || state.mode === mode) return;
   state.mode = mode;
@@ -1015,7 +1019,7 @@ function renderLegendAndSummary() {
     swatch.style.background = LensSettings.trackPaletteColor(i);
     const row = document.createElement("tr");
     const name = element("td", "", shortName(d.name, 48));
-    name.prepend(swatch.cloneNode());
+    name.prepend(swatch);
     name.title = d.name;
     const info = trackInfoFields(d.info, state.tracks.find((track) => track.id === d.id)?.size_bytes);
     row.append(name, ...[info.codec, info.sampleRate, info.bitDepth, info.channels, info.duration, info.bitrate, info.size]
@@ -1097,7 +1101,7 @@ async function drawSpectrogram(context) {
   const r = context.ranges, is3d = context.mode === "3d", count = context.data.length;
   const layout = commonLayout(), traces = [];
   const timeTitle = r.relativeTime ? "Track progress (%)" : "Time (s)";
-  const mobile = $("spectrogram-plot").clientWidth < 620;
+  const mobile = $("spectrogram-plot").clientWidth < LensLayout.SPECTROGRAM_TWO_COL_THRESHOLD;
   const visibleItems = is3d ? null : visibleDisplayedTracks(context.data, state.hiddenIds);
   const grid = is3d ? null : LensSettings.spectrogramGridLayout(visibleItems.length, {mobile});
   const colorbar = {title: {text: "dB", side: "top"}, thickness: 9, len: .92, outlinewidth: 0, tickfont: {size: 9}, x: 1.015};
@@ -1245,11 +1249,7 @@ function toggleTrackCurve(id) {
     state.hiddenIds.add(id);
     if (state.highlightId === id) state.highlightId = null;
     if (sectionState.hoverId === id || sectionState.ids[sectionState.baseIndex] === id) {
-      sectionState.hoverId = null;
-      sectionState.baseIndex = -1;
-      sectionState.key = null;
-      sectionState.section = null;
-      sectionState.fallbackPick = null;
+      resetSectionSelection();
     }
   }
   scheduleRender().catch(renderError);
@@ -1283,6 +1283,7 @@ function applySpectrumHighlight() {
     if (is3d) trimFutureCamera("spectrum-plot");
   });
 }
+// === 3D Frequency Section & SVG Overlay ===
 // R-4: 3D spectrum frequency section. The pointer position is projected back onto the
 // Frequency axis with the scene camera (Plotly internals), so the section follows the pointer
 // anywhere in the scene and after rotation. Without those internals the section falls back to
@@ -1296,6 +1297,9 @@ const SECTION_BASE_MODE = "sticky";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const sectionState = {ids: [], curves: [], count: 0, xMax: 0, floor: 0, baseIndex: -1, key: null, section: null,
   pointer: null, frame: 0, overlayFrame: 0, overlayStill: 0, overlaySignature: "", hoverId: null, warned: false, down: null, fallbackPick: null, updates: 0, pressed: false};
+function resetSectionSelection() {
+  Object.assign(sectionState, {key: null, section: null, hoverId: null, fallbackPick: null, baseIndex: -1});
+}
 // Resets the section for a new 3D spectrum, or for 2D (context null). The base is cleared too.
 function prepareSection(context) {
   const is3d = Boolean(context);
@@ -1305,7 +1309,7 @@ function prepareSection(context) {
     state.highlightId = null;
     for (const item of $("legend").querySelectorAll(".legend-item")) item.classList.remove("is-highlighted");
   }
-  Object.assign(sectionState, {key: null, section: null, hoverId: null, fallbackPick: null, baseIndex: -1});
+  resetSectionSelection();
   if (!is3d) {
     Object.assign(sectionState, {ids: [], curves: [], count: 0});
     drawSectionOverlay();
@@ -1579,6 +1583,7 @@ function bindSpectrumSection() {
     if (pick && Math.hypot(event.clientX - pick.x, event.clientY - pick.y) <= SECTION_HIT_PX) chartTrackClick(pick.id, event);
   });
 }
+// === Chart Rendering & PNG Export ===
 function purgeCharts() {
   prepareSection(null);
   for (const id of ["spectrum-plot", "spectrogram-plot"]) {
@@ -1588,7 +1593,7 @@ function purgeCharts() {
   }
 }
 function updateExportButtons() {
-  const noVisible = !state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds);
+  const noVisible = !hasVisibleDisplayedTracks();
   for (const id of ["export-spectrum", "export-spectrogram"]) {
     const button = $(id);
     button.disabled = noVisible;
@@ -1638,13 +1643,13 @@ async function scheduleRender() {
 }
 function renderError(error) { message(`图表渲染失败：${error.message}。请尝试切换 2D。`, "error"); }
 async function exportChart(id, filename) {
-  if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
+  if (!hasVisibleDisplayedTracks()) return;
   const button = id === "spectrum-plot" ? $("export-spectrum") : $("export-spectrogram");
   button.disabled = true;
   setText(button, "生成 PNG…");
   try {
     if (renderPromise) await renderPromise;
-    if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
+    if (!hasVisibleDisplayedTracks()) return;
     const plot = $(id);
     const liveView = state.mode === "3d" ? syncSceneView(id) : null;
     // Export an independent figure with identifying legends. The live camera
@@ -1669,6 +1674,7 @@ async function exportChart(id, filename) {
   } catch (error) { message(`导出失败：${error.message}`, "error"); }
   finally { setText(button, "导出 PNG ↓"); updateExportButtons(); }
 }
+// === Event Bindings, Splitters & Bootstrap ===
 $("interface-language").addEventListener("change", () => {
   LensI18n.setLanguage($("interface-language").value);
   renderLibrary();
@@ -1698,7 +1704,6 @@ $("clear-selection").addEventListener("click", () => {
   if (state.busy) return;
   clearSelection(state.selected);
   renderLibrary();
-  updateSelection();
   message("已清空选择，当前图表仍显示上一次对比结果。勾选曲目后可重新生成。");
 });
 $("invert-selection").addEventListener("click", () => {
@@ -1808,6 +1813,19 @@ function initSplitters() {
       return clamped;
     }
 
+    function commitBoundaryLayout(nextLayout, beforePlotWidth, {applyHeights = true} = {}) {
+      state.layout = nextLayout;
+      saveLayout(state.layout);
+      if (boundary === "library") {
+        applyLibraryWidth(state.layout);
+        syncPlotsAfterLibraryWidthChange(beforePlotWidth);
+      } else {
+        if (applyHeights) applyChartHeights(state.layout, state.mode);
+        else updateSplitterAria(state.layout);
+        resizeDisplayedPlots(boundary === "spectrum" ? {spectrum: true} : {spectrogram: true});
+      }
+    }
+
     function endDrag(event) {
       if (!drag || (event && drag.pointerId !== event.pointerId)) return;
       const finished = drag;
@@ -1818,18 +1836,11 @@ function initSplitters() {
         if (handle.hasPointerCapture?.(finished.pointerId)) handle.releasePointerCapture(finished.pointerId);
       } catch { /* Pointer capture may already be released. */ }
       if (!finished.moved || !Number.isFinite(finished.lastValue)) return;
-      state.layout = LensLayout.setBoundarySize(state.layout, boundary, finished.lastValue, {
+      const nextLayout = LensLayout.setBoundarySize(state.layout, boundary, finished.lastValue, {
         mode: state.mode,
         viewportWidth: window.innerWidth
       });
-      saveLayout(state.layout);
-      if (boundary === "library") {
-        applyLibraryWidth(state.layout);
-        syncPlotsAfterLibraryWidthChange(finished.startPlotWidth);
-      } else {
-        updateSplitterAria(state.layout);
-        resizeDisplayedPlots(boundary === "spectrum" ? {spectrum: true} : {spectrogram: true});
-      }
+      commitBoundaryLayout(nextLayout, finished.startPlotWidth, {applyHeights: false});
     }
 
     handle.addEventListener("pointerdown", (event) => {
@@ -1867,15 +1878,7 @@ function initSplitters() {
       if (boundary === "library" && LensLayout.isNarrowViewport(window.innerWidth)) return;
       event.preventDefault();
       const beforePlotWidth = $("spectrogram-plot").clientWidth;
-      state.layout = LensLayout.resetBoundary(state.layout, boundary, state.mode);
-      saveLayout(state.layout);
-      if (boundary === "library") {
-        applyLibraryWidth(state.layout);
-        syncPlotsAfterLibraryWidthChange(beforePlotWidth);
-      } else {
-        applyChartHeights(state.layout, state.mode);
-        resizeDisplayedPlots(boundary === "spectrum" ? {spectrum: true} : {spectrogram: true});
-      }
+      commitBoundaryLayout(LensLayout.resetBoundary(state.layout, boundary, state.mode), beforePlotWidth);
     });
 
     handle.addEventListener("keydown", (event) => {
@@ -1889,18 +1892,11 @@ function initSplitters() {
       const beforePlotWidth = $("spectrogram-plot").clientWidth;
       const startSize = currentDimension();
       if (!Number.isFinite(startSize) || startSize <= 0) return;
-      state.layout = LensLayout.setBoundarySize(state.layout, boundary, startSize + delta, {
+      const nextLayout = LensLayout.setBoundarySize(state.layout, boundary, startSize + delta, {
         mode: state.mode,
         viewportWidth: window.innerWidth
       });
-      saveLayout(state.layout);
-      if (boundary === "library") {
-        applyLibraryWidth(state.layout);
-        syncPlotsAfterLibraryWidthChange(beforePlotWidth);
-      } else {
-        applyChartHeights(state.layout, state.mode);
-        resizeDisplayedPlots(boundary === "spectrum" ? {spectrum: true} : {spectrogram: true});
-      }
+      commitBoundaryLayout(nextLayout, beforePlotWidth);
     });
   }
 }
@@ -1925,12 +1921,8 @@ window.addEventListener("resize", () => {
     const config = await api("/api/config");
     if (config.version) { const versionLabel = $("app-version"); versionLabel.textContent = `v${config.version}`; versionLabel.hidden = false; }
     state.analysisWorkers = config.analysis_workers;
-    try {
-      const saved = localStorage.getItem("flac-suspicious-threshold");
-      state.suspiciousThreshold = LensSettings.parseSuspiciousThreshold(saved, LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT);
-      const savedLimit = localStorage.getItem("flac-compare-limit");
-      state.compareLimit = LensSettings.parseCompareLimit(savedLimit, LensSettings.COMPARE_LIMIT_DEFAULT);
-    } catch { /* Optional preference. */ }
+    state.suspiciousThreshold = LensSettings.parseSuspiciousThreshold(readStorage("flac-suspicious-threshold"), LensSettings.SUSPICIOUS_THRESHOLD_DEFAULT);
+    state.compareLimit = LensSettings.parseCompareLimit(readStorage("flac-compare-limit"), LensSettings.COMPARE_LIMIT_DEFAULT);
     $("suspicious-threshold").value = String(state.suspiciousThreshold);
     $("compare-limit").min = String(LensSettings.COMPARE_LIMIT_MIN);
     $("compare-limit").max = String(LensSettings.COMPARE_LIMIT_MAX);
@@ -1940,8 +1932,7 @@ window.addEventListener("resize", () => {
     setText($("analysis-workers-default"), `默认 ${state.defaultAnalysisWorkers} 个进程（根据 CPU 核心数，上限为 4）。可设置 1–${config.max_analysis_workers}。`);
     $("analysis-workers").max = String(config.max_analysis_workers);
     $("analysis-workers").value = String(state.analysisWorkers);
-    let savedWorkers;
-    try { savedWorkers = Number(localStorage.getItem("flac-analysis-workers")); } catch { /* Optional preference. */ }
+    const savedWorkers = Number(readStorage("flac-analysis-workers"));
     if (Number.isInteger(savedWorkers) && savedWorkers >= 1 && savedWorkers <= config.max_analysis_workers && savedWorkers !== state.analysisWorkers) {
       try { await applyAnalysisWorkers(savedWorkers); }
       catch (error) { message(`未能恢复分析进程数：${error.message}`, "error"); }

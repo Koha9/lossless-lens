@@ -121,23 +121,28 @@ const LensSection = (() => {
     return {ndc, toScreen, width, height};
   }
 
+  // Solves the x-coordinate (in data units along xSpan) where the view ray at pixel (px, py)
+  // intersects the plane spanned by (origin -> alongX) and (origin -> other), along with a
+  // conditioning quality score in [0, 1] (0 when the plane is viewed edge-on).
+  function solvePlaneFrequency(projector, px, py, origin, alongX, other, xSpan) {
+    const sx = 2 * px / projector.width - 1;
+    const sy = 1 - 2 * py / projector.height;
+    const c = projector.ndc(...origin), a = projector.ndc(...alongX), b = projector.ndc(...other);
+    const ax = a[0] - c[0], ay = a[1] - c[1], bx = b[0] - c[0], by = b[1] - c[1];
+    const det = ax * by - ay * bx;
+    const norm = Math.hypot(ax, ay) * Math.hypot(bx, by);
+    const quality = norm > 0 ? Math.abs(det) / norm : 0;
+    const u = det ? ((sx - c[0]) * by - (sy - c[1]) * bx) / det : NaN;
+    return {quality, f: u * xSpan};
+  }
+
   // Frequency under the pointer: the x of the point where the pointer's view ray meets the
   // vertical plane through the middle layer (y = midLayer). When that plane is seen nearly edge-on
   // (top or side views) the floor plane (z = floor) is used instead. Pixel coordinates are
   // relative to the canvas. Returns null when neither plane gives a usable answer.
   function screenToFrequency(projector, px, py, {midLayer, floor, xSpan = 1, zSpan = 1, ySpan = 1}) {
-    const s = [2 * px / projector.width - 1, 1 - 2 * py / projector.height];
-    const solve = (origin, alongX, other) => {
-      const c = projector.ndc(...origin), a = projector.ndc(...alongX), b = projector.ndc(...other);
-      const ax = a[0] - c[0], ay = a[1] - c[1], bx = b[0] - c[0], by = b[1] - c[1];
-      const det = ax * by - ay * bx;
-      const norm = Math.hypot(ax, ay) * Math.hypot(bx, by);
-      const quality = norm > 0 ? Math.abs(det) / norm : 0;
-      const u = det ? ((s[0] - c[0]) * by - (s[1] - c[1]) * bx) / det : NaN;
-      return {quality, f: u * xSpan};
-    };
-    const wall = solve([0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer, floor + zSpan]);
-    const ground = solve([0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer + ySpan, floor]);
+    const wall = solvePlaneFrequency(projector, px, py, [0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer, floor + zSpan], xSpan);
+    const ground = solvePlaneFrequency(projector, px, py, [0, midLayer, floor], [xSpan, midLayer, floor], [0, midLayer + ySpan, floor], xSpan);
     const best = wall.quality >= ground.quality * .5 ? wall : ground;
     return best.quality > 1e-3 && Number.isFinite(best.f) ? best.f : null;
   }
@@ -176,12 +181,8 @@ const LensSection = (() => {
   // Frequency on the vertical plane of one layer (y = layer) under the pointer, or null when that
   // plane is seen nearly edge-on.
   function frequencyOnLayer(projector, px, py, layer, {floor, xSpan = 1, zSpan = 1}) {
-    const s = [2 * px / projector.width - 1, 1 - 2 * py / projector.height];
-    const c = projector.ndc(0, layer, floor), a = projector.ndc(xSpan, layer, floor), b = projector.ndc(0, layer, floor + zSpan);
-    const ax = a[0] - c[0], ay = a[1] - c[1], bx = b[0] - c[0], by = b[1] - c[1];
-    const det = ax * by - ay * bx, norm = Math.hypot(ax, ay) * Math.hypot(bx, by);
-    if (!(norm > 0) || Math.abs(det) / norm <= 1e-3) return null;
-    return ((s[0] - c[0]) * by - (s[1] - c[1]) * bx) / det * xSpan;
+    const hit = solvePlaneFrequency(projector, px, py, [0, layer, floor], [xSpan, layer, floor], [0, layer, floor + zSpan], xSpan);
+    return hit.quality > 1e-3 && Number.isFinite(hit.f) ? hit.f : null;
   }
 
   // Section frequency for a pointer pixel. On a curve (within hitPx), f is solved on that curve's
@@ -297,9 +298,7 @@ const LensSection = (() => {
   // the Frequency (kHz) axis unit.
   function formatSectionFrequency(freqKhz) {
     if (typeof freqKhz !== "number" || !Number.isFinite(freqKhz)) return "";
-    const rounded = Math.round(freqKhz * 100) / 100;
-    const normalized = Object.is(rounded, -0) ? 0 : rounded;
-    return `${normalized.toFixed(2)} kHz`;
+    return `${roundDelta(freqKhz).toFixed(2)} kHz`;
   }
 
   // Pick the highest corner (smallest screen y) of the projected section plane for the frequency
