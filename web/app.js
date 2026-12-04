@@ -213,8 +213,12 @@ function resizeDisplayedPlots({spectrum = false, spectrogram = false} = {}) {
   if (spectrum) {
     const plot = $("spectrum-plot");
     if (plot && !$("spectrum-stage").hidden && plot.data) {
+      if (state.mode === "3d") syncSceneView("spectrum-plot");
       Promise.resolve(Plotly.Plots.resize(plot)).then(() => {
-        if (state.mode === "3d") scheduleOverlayRedraw();
+        if (state.mode === "3d") {
+          trimFutureCamera("spectrum-plot");
+          scheduleOverlayRedraw();
+        }
       }).catch(() => {});
       if (state.mode === "3d") scheduleOverlayRedraw();
     }
@@ -222,7 +226,10 @@ function resizeDisplayedPlots({spectrum = false, spectrogram = false} = {}) {
   if (spectrogram) {
     const plot = $("spectrogram-plot");
     if (plot && !plot.hidden && plot.data) {
-      Promise.resolve(Plotly.Plots.resize(plot)).catch(() => {});
+      if (state.mode === "3d") syncSceneView("spectrogram-plot");
+      Promise.resolve(Plotly.Plots.resize(plot)).then(() => {
+        if (state.mode === "3d") trimFutureCamera("spectrogram-plot");
+      }).catch(() => {});
     }
   }
 }
@@ -1163,15 +1170,29 @@ function bindChartClicks(id) {
     if (state.mode === "3d") syncSceneView(id);
   });
 }
+const pressedPlots = new Set();
 for (const id of ["spectrum-plot", "spectrogram-plot"]) {
   $(id).addEventListener("pointerdown", (event) => {
     for (const key of Object.keys(chartModifiers)) chartModifiers[key] = event[key];
     // A press may start a 3D rotation: drop the camera lock left by earlier restyles, and hold
     // section/highlight restyles (each one would lock the camera again) until the button is up.
     trimFutureCamera(id);
+    pressedPlots.add(id);
     if (id === "spectrum-plot") holdSectionUpdates();
   }, true);
 }
+function releasePressedPlots() {
+  if (pressedPlots.size) {
+    const ids = [...pressedPlots];
+    pressedPlots.clear();
+    if (state.mode === "3d") {
+      for (const id of ids) syncSceneView(id);
+    }
+  }
+  releaseSectionUpdates();
+}
+for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, releasePressedPlots, true);
+window.addEventListener("blur", releasePressedPlots);
 // Plotly gl3d drag-delay workaround: each restyle/react queues a camera keyframe 500 ms ahead and
 // rotation input before it is dropped. Removes those future keyframes (Plotly internals; missing
 // pieces leave the camera untouched). See LensSection.trimFutureCameraKeyframes.
@@ -1330,12 +1351,11 @@ function holdSectionUpdates() {
 function releaseSectionUpdates() {
   if (!sectionState.pressed) return;
   sectionState.pressed = false;
+  pressedPlots.delete("spectrum-plot");
   if (state.mode === "3d") syncSceneView("spectrum-plot");
   // The pointer left the plot during the press: clear the section as mouseleave would have.
   if (!sectionState.pointer) scheduleSectionFrame();
 }
-for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, releaseSectionUpdates, true);
-window.addEventListener("blur", releaseSectionUpdates);
 function nextSectionBase(hitIndex) {
   return LensSection.selectBase({hitIndex, previous: sectionState.baseIndex, inside: Boolean(sectionState.pointer),
     mode: SECTION_BASE_MODE, curves: sectionState.curves});
@@ -1626,14 +1646,18 @@ async function exportChart(id, filename) {
     if (renderPromise) await renderPromise;
     if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
     const plot = $(id);
-    if (state.mode === "3d") syncSceneView(id);
+    const liveView = state.mode === "3d" ? syncSceneView(id) : null;
     // Export an independent figure with identifying legends. The live camera
     // and zoom are retained, and the user's active plot is not changed.
     const layout = {...plot.layout, showlegend: true,
       title: {text: `${id === "spectrum-plot" ? "Frequency spectrum" : "Spectrogram"} · ${state.mode.toUpperCase()} · per-track relative dB`, font: {size: 18}, x: .5, y: .99, xanchor: "center", yanchor: "top"},
       margin: {...plot.layout.margin, t: 100, b: 160},
       legend: {orientation: "h", y: -.18, x: 0, font: {size: 11}}};
-    if (layout.scene && plot._fullLayout.scene) layout.scene = {...layout.scene, camera: plot._fullLayout.scene.camera};
+    if (layout.scene) {
+      layout.scene = {...layout.scene};
+      LensSection.applySceneViewToLayout(layout.scene, liveView);
+      if (!layout.scene.camera && plot._fullLayout?.scene?.camera) layout.scene.camera = plot._fullLayout.scene.camera;
+    }
     // The R-4 section overlay is an SVG beside the plot, so it is not part of the exported figure.
     const figure = {data: plot.data.map((trace) => ({...trace, showlegend: true})), layout};
     const url = await Plotly.toImage(figure, {format: "png", width: 1600, height: Math.max(850, plot.clientHeight * 1.4 + 180), scale: 1});
