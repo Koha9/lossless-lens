@@ -294,7 +294,7 @@ const LensSection = (() => {
     return changed;
   }
 
-  // R-5 (v0.5.0): format the active 3D section frequency in kHz with two decimal places, matching
+  // R-5: format the active 3D section frequency in kHz with two decimal places, matching
   // the Frequency (kHz) axis unit.
   function formatSectionFrequency(freqKhz) {
     if (typeof freqKhz !== "number" || !Number.isFinite(freqKhz)) return "";

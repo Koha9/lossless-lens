@@ -15,7 +15,7 @@ CI 不设置路径过滤，文档或工作流修改也会产生检查结果。�
 1. Windows 与 Ubuntu，Python 3.12、Node.js 24：显式安装并检查 FFmpeg/ffprobe，避免真实编解码测试因工具缺失被跳过；安装 `requirements-dev.txt`，运行未裁剪的 `scripts/project_check.py`。覆盖语法、差异、全部 Python/JavaScript 测试，以及临时 FLAC 的扫描、分析、静态资源和生命周期冒烟。
 2. 两个平台检查都通过后，在 Windows 构建 ZIP。`build_onedir.ps1 -Zip` 已包含打包后 `LosslessLens.exe --help` 与 `--version` 的真实启动检查（`--version` 输出必须包含 `lossless_lens_version.py` 中的版本号）；ZIP 内的 `LosslessLens/LICENSE` 来自仓库根 `LICENSE`。冻结解释器启用 UTF-8，中文帮助输出到管道时不依赖 runner 的默认 ANSI 编码。
 3. 保存 `LosslessLens-windows-x64` artifact 14 天，PR 也可下载试用。缺少 ZIP 会令任务失败。
-4. 只有标签推送的 Release 发布任务拥有 `contents: write`；它检出标签对应的源码，下载本次已验证产物，不重复构建；Release 正文按标签名取自 `docs/releases/${{ github.ref_name }}.md`（如推送 `v0.4.0` 标签时读取 `docs/releases/v0.4.0.md`），发布新版本前需新增对应 `docs/releases/vX.Y.Z.md` 说明文件。普通 CI 和手动发布检查只有读权限，不会自动合并 PR。
+4. 只有标签推送的 Release 发布任务拥有 `contents: write`；它检出标签对应的源码，下载本次已验证产物，不重复构建；Release 正文按标签名取自 `docs/releases/${{ github.ref_name }}.md`（如推送 `v0.5.0` 标签时读取 `docs/releases/v0.5.0.md`），发布新版本前需新增对应 `docs/releases/vX.Y.Z.md` 说明文件。普通 CI 和手动发布检查只有读权限，不会自动合并 PR。
 
 测试和打包使用 pip 缓存，缓存键包含全部 requirements 文件。CI 明确关闭真实 AI/外部业务调用，并在临时检出中设置禁推地址和仓库钩子，同时设置 `LOSSLESS_LENS_PUSH_GUARD=1`，使检查器的推送保护检查原样生效（本地默认不启用推送保护，见 `AGENTS.md`）；不依赖本机 Conda、真实曲库或持久凭据。
 

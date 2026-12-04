@@ -1,5 +1,5 @@
 "use strict";
-// R-1 (v0.5.0): pure workspace layout persistence, range clamping, viewport resize safety,
+// R-1: pure workspace layout persistence, range clamping, viewport resize safety,
 // and single/all boundary resets. No DOM or Plotly access here so every rule runs in Node tests.
 
 const LensLayout = (() => {

@@ -18,7 +18,7 @@ Notes / 说明
   因程序未签名，SmartScreen 可能提示：点“更多信息”->“仍要运行”。
 - MP3/M4A/OGG etc. may need FFmpeg on PATH. 部分格式需要 FFmpeg。
 - Audio never leaves your computer. 音频不会上传。
-- Version: run  LosslessLens.exe --version  in a terminal (prints "LosslessLens 0.4.0"); the page footer shows v0.4.0.
-  版本：在终端运行 LosslessLens.exe --version（输出 LosslessLens 0.4.0），页面页脚显示 v0.4.0。
+- Version: run  LosslessLens.exe --version  in a terminal (prints "LosslessLens 0.5.0"); the page footer shows v0.5.0.
+  版本：在终端运行 LosslessLens.exe --version（输出 LosslessLens 0.5.0），页面页脚显示 v0.5.0。
 - License: MIT, see the LICENSE file in this ZIP, next to LosslessLens.exe.
   许可证：MIT，详见压缩包内与 LosslessLens.exe 同目录的 LICENSE 文件。
