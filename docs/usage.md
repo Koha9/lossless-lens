@@ -1,6 +1,6 @@
 # LosslessLens 使用指南
 
-[English overview](../README.md) · [简体中文首页](../README.zh-CN.md)
+[English](../README.md) · [简体中文](../README.zh-CN.md) · [繁體中文](../README.zh-TW.md) · [日本語](../README.ja.md)
 
 ## 从源码运行
 
@@ -160,7 +160,7 @@ $env:FLAC_FORENSICS_FFMPEG = "C:\Tools\ffmpeg\bin\ffmpeg.exe"
 | `--port <端口>` | `0`（自动选端口） | 监听端口；`0` 表示由操作系统自动选择空闲端口，可避开 Windows 保留端口 |
 | `--host <地址>` | `127.0.0.1` | 监听地址；默认仅本机可访问。设为 `0.0.0.0` 或本机局域网 IP 可允许局域网访问（**无口令认证**，见[从局域网访问](#从局域网访问)） |
 | `--no-browser` | 关闭（自动打开） | 启动后不自动打开浏览器；无桌面 Linux、SSH 远程或 WSL2 环境请开启 |
-| `--version` | — | 打印版本号（如 `LosslessLens 0.4.0`）并退出 |
+| `--version` | — | 打印版本号（如 `LosslessLens <版本号>`）并退出 |
 
 - **停止服务**：在终端按 **Ctrl+C** 正常停止服务并清理会话临时目录；**仅关闭浏览器不会停止服务**。
 - **工作目录必须可写**：会话缓存和 FFmpeg 临时文件建在**启动时的当前工作目录**下的 `.lossless-lens-*` 子目录中，`--folder` 不改变缓存位置。请从有写入权限的目录启动。
@@ -196,15 +196,18 @@ set FLAC_FORENSICS_FFMPEG=C:\Tools\ffmpeg\bin\ffmpeg.exe
 
 回退解码读取第一条音轨，保留采样率和声道数，临时保存为浮点 PCM。临时磁盘空间约为 `时长秒 × 采样率 × 声道数 × 8` 字节，处理后清理。并发解码会增加空间占用。
 
-## 曲库与分析设置
+## 曲库、工作区与设置
 
 界面默认使用英文，可在页面右上角切换为简体中文；选择会保存在当前浏览器。以下操作名称以中文界面为例。
 
-- 支持目录树、列表、文件夹递归勾选和名称搜索。搜索只过滤显示，勾选文件夹及「全部文件」仍包含隐藏的子文件。
-- 批量分析不限 2D / 3D 的对比数量。失败不阻断后续曲目；「停止后续分析」会等待正在处理的曲目完成。
-- 「分析进程数」可设为 1–32，默认取逻辑 CPU 核心数与 4 中的较小值，1 为串行。更多进程会增加资源占用，不保证总是更快。
-- 设置保存在当前浏览器，点击保存后应用。任务进行中可以查看设置，完成后再修改。
-- 刷新页面或重新扫描会清除界面的分析状态；再次请求可复用本次服务会话的缓存。
+- **曲库浏览与焦点信息**：支持目录树、列表、文件夹递归勾选和名称搜索。搜索只过滤显示，勾选文件夹及全库选择按钮仍包含隐藏的子文件。单击曲目、图例或曲线可在曲库定位并在左下角显示焦点技术信息条（编码、采样率、位深、声道、时长、平均码率、文件大小）。
+- **批量分析与队列**：批量分析不限对比上限。失败不阻断后续曲目；「停止后续分析」会等待正在处理的曲目完成。刷新页面或重新扫描会清除界面的分析状态，再次请求可复用本次服务会话的缓存。
+- **可调节分区边界**：左侧曲库与工作台分栏、频率响应图底边、时频分布图底边共 **3 条边界**均支持鼠标拖拽与键盘方向键调节。尺寸持久化到浏览器 `localStorage`（2D 与 3D 图表高度分别记忆），刷新保留；双击分割条可恢复该边界默认，宽度 `<= 780px` 时自动隐藏手柄退回单列堆叠。
+- **4 分组设置弹窗**：点击顶部「设置」打开固定顶栏/底栏、中间可滚动的 4 组卡片弹窗，前端偏好保存在浏览器 `localStorage` 中，保存后立即生效（任务进行中仅锁定分析进程数，其余前端设置仍可修改）：
+  1. **歌曲分析与筛查**：「分析进程数」可设为 `1–32`（默认取逻辑 CPU 核心数与 4 中的较小值，1 为串行）；「可疑曲目勾选阈值」为 `0–100`（默认 `35`）。
+  2. **图表对比**：2D 与 3D 合并为同一「对比曲目上限」，默认 `10` 首，可设 `1–20` 首。输入超过 `10` 时弹窗内会显示提示（曲线与图例可能拥挤、3D 渲染可能变慢）；调低上限不清空现有勾选与当前图表。
+  3. **3D 频谱配色**：调整 3D 截面平面色、平面透明度、高于/低于/接近基准色、基准线与点色及差分与点透明度（默认柔和淡色），拖动时实时预览，取消可回滚，提供「恢复默认配色」；曲目曲线保持自动配色。
+  4. **工作区布局**：提供「恢复默认分区大小」一键重置全部 3 条边界。
 
 ## 评分与图表
 
@@ -215,6 +218,9 @@ Web 筛查综合高频截止、位深补零和高采样率低带宽特征，输�
 图表覆盖整首音频，使用最多 8192 点 Hann 窗、50% 重叠 FFT，按声道平均功率，避免反相声道抵消。频谱与时频图分别按每首曲目的峰值归一化，适合比较形状，不能比较绝对响度。
 
 时频图聚合到最多 513 × 320 格，每格保留最大能量；3D 再聚合至最多 129 × 128 格。悬停数值是显示分辨率的数据。3D 高度表示曲目层，颜色表示相对功率。页面底部的读图说明也可随时查阅。
+
+- **图例显隐开关**：频谱图上方图例为每首曲目提供独立的眼睛开关，显隐状态在 2D / 3D 间共享并**同时控制频谱图与时频分布图**（2D 时频图仅渲染可见曲目并自动重排；3D 时频图隐藏对应层、保持层号不变并自动将色标挂到第一条可见曲目）。有隐藏曲目时图例末尾出现「全部显示」按钮，全部隐藏时显示空态提示；重新「生成对比」默认恢复全部显示。单击图例曲名可聚焦定位，Ctrl / Shift + 单击切换勾选。
+- **3D 频率截面**：在 3D 频谱上移动鼠标即可显示柔和半透明频率截面虚影、边角 `kHz` 频率徽章（保留 2 位小数）与下方截面读数；指向某条曲线即以它为基准，显示其余曲目相对基准的 `Δ dB`（高于 / 低于 / 接近基准）并与图例高亮联动。按住拖动旋转视角时，冻结的截面虚影与角标随视角同步跟随。
 
 ## 勾选与文件整理
 
@@ -281,17 +287,19 @@ Set-Location .\dist\LosslessLens
 
 ## 版本
 
-`python web_app.py --version` 或 `LosslessLens.exe --version` 输出 `LosslessLens 0.4.0`；页面页脚显示 `v0.4.0`。变更记录见 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)（MIT）。
+`python web_app.py --version` 或 `LosslessLens.exe --version` 会输出当前版本号（如 `LosslessLens <版本号>`），页面页脚同步显示当前版本；版本号唯一来源为 [lossless_lens_version.py](../lossless_lens_version.py)。变更记录见 [CHANGELOG.md](../CHANGELOG.md)，许可证见 [LICENSE](../LICENSE)（MIT）。
 
 ## 开发与测试
 
-使用项目 Conda 环境（`<env>` 见[命令行](#命令行)），JavaScript 测试另需 Node.js；完整检查命令见 [AGENTS.md](../AGENTS.md)：
+使用项目 Conda 环境（`<env>` 见[命令行](#命令行)），JavaScript 测试另需 Node.js；完整检查与 CI 说明见 [AGENTS.md](../AGENTS.md) 与 [docs/ci.md](ci.md)：
 
 ```powershell
 $PY = '<env>\python.exe'   # 例如 K:\DevEnv\conda\envs\lossless-lens\python.exe
 & $PY -m pip install -r requirements-dev.txt
+& $PY scripts/project_check.py
+# 或分项运行：
 & $PY -m unittest discover -s tests -v
-node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_i18n.js tests/test_section_model.js
+node --test tests/test_library_model.js tests/test_analysis_queue.js tests/test_i18n.js tests/test_section_model.js tests/test_settings_model.js tests/test_layout_resizer.js
 ```
 
 后端入口为 [web_app.py](../web_app.py)，分析和评分分别位于 [web_analysis.py](../web_analysis.py)、[web_forensics.py](../web_forensics.py)，文件整理位于 [file_operations.py](../file_operations.py)，前端位于 [web](../web)。
