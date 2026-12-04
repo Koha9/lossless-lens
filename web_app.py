@@ -36,6 +36,9 @@ from file_operations import (plan_transfers, execute_transfers, plan_folders,
 BASE_DIR = Path(__file__).resolve().parent
 MAX_ANALYSIS_WORKERS = 32
 DEFAULT_ANALYSIS_WORKERS = min(4, os.cpu_count() or 1)
+CACHE_MAX_ENTRIES = 24
+PREVIEW_MAX_ENTRIES = 64
+PLOT_ONLY_FIELDS = ("spectrum", "spectrogram")
 
 
 class ScanRequest(BaseModel):
@@ -158,6 +161,44 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _file_fingerprint(stat_result) -> tuple[int, int]:
+    return (stat_result.st_size, stat_result.st_mtime_ns)
+
+
+def _without_plots(result: dict) -> dict:
+    return {k: v for k, v in result.items() if k not in PLOT_ONLY_FIELDS}
+
+
+def _ensure_file_unchanged(path: Path, expected: tuple[int, int]) -> None:
+    if _file_fingerprint(path.stat()) != expected:
+        raise ValueError("文件在分析过程中发生变化，请重试。")
+
+
+def _build_transfer_plan(body: TransferRequest, tracks, root: Path, registry: dict[str, Path]):
+    if body.folder_mode:
+        target, plans = plan_folders(tracks, root, body.target_folder, body.keep_structure, registry)
+        units = [plan.preview() for plan in plans]
+        signature = tuple((str(p.source), str(p.destination), p.snapshot,
+                           tuple(p.affected_track_ids)) for p in plans)
+        return target, plans, units, signature
+    target, plans = plan_transfers(tracks, root, body.target_folder, body.keep_structure)
+    units = [{"source": str(p.source), "destination": str(p.destination),
+              "selected_track_ids": [p.track_id], "affected_track_ids": [p.track_id],
+              "file_count": 1, "directory_count": 0, "total_bytes": p.fingerprint[0]}
+             for p in plans]
+    signature = tuple((str(p.source), str(p.destination), inventory(p.source)) for p in plans)
+    return target, plans, units, signature
+
+
+def _transfer_totals(units: list[dict]) -> dict:
+    return {
+        "units": len(units),
+        "files": sum(u["file_count"] for u in units),
+        "directories": sum(u["directory_count"] for u in units),
+        "bytes": sum(u["total_bytes"] for u in units),
+    }
+
+
 def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> FastAPI:
     work_dir = Path.cwd().resolve()
 
@@ -254,6 +295,29 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
         finally:
             library_lock.release()
 
+    def _purge_removed_tracks(moved: set[str]) -> None:
+        with lock:
+            for track_id in moved:
+                registry.pop(track_id, None)
+            for store in (summaries, cache):
+                for key in list(store):
+                    if key[0] in moved:
+                        store.pop(key)
+            app.state.session_cache.remove_tracks(moved)
+
+    def _cache_track_result(track_id: str, path: Path, key, result: dict) -> None:
+        with lock:
+            if registry.get(track_id) != path:
+                return
+            for old_key in list(summaries):
+                if old_key[0] == track_id:
+                    del summaries[old_key]
+                    cache.pop(old_key, None)
+            summaries[key] = _without_plots(result)
+            cache[key] = result
+            while len(cache) > CACHE_MAX_ENTRIES:
+                cache.popitem(last=False)
+
     def transfer_request(body: TransferRequest, preview=False):
         if not library_lock.acquire(blocking=False):
             raise HTTPException(409, "曲库操作进行中，请完成后重试。")
@@ -276,25 +340,14 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
                     if body.folder_mode and not preview and body.preview_token in previews:
                         raise HTTPException(409, "源范围已变化，预览已失效，请重新预览。") from exc
                     raise
-                tracks.append((track_id, path, (stat.st_size, stat.st_mtime_ns)))
+                tracks.append((track_id, path, _file_fingerprint(stat)))
             request_key = (tuple(sorted(body.track_ids)), body.target_folder, body.operation,
                            body.keep_structure, body.folder_mode, str(root))
             confirmed = previews.get(body.preview_token)
             if body.folder_mode and not preview and (confirmed is None or confirmed[0] != request_key):
                 raise HTTPException(409, "预览已失效，请重新预览。")
             try:
-                if body.folder_mode:
-                    target, plans = plan_folders(tracks, root, body.target_folder, body.keep_structure, registry)
-                    units = [plan.preview() for plan in plans]
-                    signature = tuple((str(p.source), str(p.destination), p.snapshot,
-                                       tuple(p.affected_track_ids)) for p in plans)
-                else:
-                    target, plans = plan_transfers(tracks, root, body.target_folder, body.keep_structure)
-                    units = [{"source": str(p.source), "destination": str(p.destination),
-                              "selected_track_ids": [p.track_id], "affected_track_ids": [p.track_id],
-                              "file_count": 1, "directory_count": 0, "total_bytes": p.fingerprint[0]}
-                             for p in plans]
-                    signature = tuple((str(p.source), str(p.destination), inventory(p.source)) for p in plans)
+                target, plans, units, signature = _build_transfer_plan(body, tracks, root, registry)
             except (OSError, ValueError) as exc:
                 if confirmed and not preview:
                     raise HTTPException(409, f"范围或目标已变化，请重新预览：{exc}") from exc
@@ -302,13 +355,10 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
             if preview:
                 token = secrets.token_urlsafe(32)
                 previews[token] = (request_key, signature)
-                while len(previews) > 64:
+                while len(previews) > PREVIEW_MAX_ENTRIES:
                     previews.popitem(last=False)
                 return {"target_folder": str(target), "folder_mode": body.folder_mode,
-                        "preview_token": token, "units": units,
-                        "totals": {"units": len(units), "files": sum(u["file_count"] for u in units),
-                                   "directories": sum(u["directory_count"] for u in units),
-                                   "bytes": sum(u["total_bytes"] for u in units)}}
+                        "preview_token": token, "units": units, "totals": _transfer_totals(units)}
             if body.preview_token is not None or body.folder_mode:
                 if confirmed != (request_key, signature):
                     raise HTTPException(409, "源或目标已变化，请重新预览。")
@@ -316,14 +366,7 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
             affected = {key: registry[key] for u in units for key in u["affected_track_ids"]}
             results = execute_folders(plans, body.operation) if body.folder_mode else execute_transfers(plans, body.operation)
             moved = {key for key, path in affected.items() if not path.exists()} if body.operation == "move" else set()
-            with lock:
-                for track_id in moved:
-                    registry.pop(track_id, None)
-                for store in (summaries, cache):
-                    for key in list(store):
-                        if key[0] in moved:
-                            store.pop(key)
-                app.state.session_cache.remove_tracks(moved)
+            _purge_removed_tracks(moved)
             return {"target_folder": str(target), "results": results, "removed_track_ids": sorted(moved)}
         except FileExistsError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -349,10 +392,10 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
             if path is None:
                 raise HTTPException(404, "未找到曲目，请重新扫描文件夹。")
         try:
-            stat = path.stat()
+            fingerprint = _file_fingerprint(path.stat())
         except OSError as exc:
             raise HTTPException(422, f"无法分析 {path.name}：{exc}") from exc
-        key = (track_id, stat.st_size, stat.st_mtime_ns)
+        key = (track_id, *fingerprint)
         with lock:
             if transferring.is_set():
                 raise HTTPException(409, "正在移动或复制曲目，请完成后再分析。")
@@ -379,27 +422,13 @@ def create_app(default_folder: Path = BASE_DIR, host: str = DEFAULT_HOST) -> Fas
                         computed = app.state.analysis_pool.submit(
                             build_plot_data, path, temp_dir=disk.directory).result()
                         result = {"id": track_id, **computed}
-                        after = path.stat()
-                        if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-                            raise ValueError("文件在分析过程中发生变化，请重试。")
+                        _ensure_file_unchanged(path, fingerprint)
                         disk.write(key, result)
-                after = path.stat()
-                if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-                    raise ValueError("文件在分析过程中发生变化，请重试。")
-                with lock:
-                    if registry.get(track_id) == path:
-                        for old_key in list(summaries):
-                            if old_key[0] == track_id:
-                                del summaries[old_key]
-                                cache.pop(old_key, None)
-                        summaries[key] = {k: v for k, v in result.items() if k not in {"spectrum", "spectrogram"}}
-                        cache[key] = result
-                        while len(cache) > 24:
-                            cache.popitem(last=False)
+                _ensure_file_unchanged(path, fingerprint)
+                _cache_track_result(track_id, path, key, result)
                 future.set_result(result)
             result = future.result()
-            return result if include_plots else {k: v for k, v in result.items()
-                                                if k not in {"spectrum", "spectrogram"}}
+            return result if include_plots else _without_plots(result)
         except Exception as exc:
             if owner:
                 future.set_exception(exc)
