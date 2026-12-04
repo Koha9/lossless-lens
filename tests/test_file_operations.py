@@ -271,6 +271,19 @@ with patch("file_operations.shutil.copyfileobj", side_effect=interrupt):
         self.assertEqual(self.sources[0].read_bytes(), b"audio-0")
         self.assertTrue(Path(record["destination"]).exists())
 
+    def test_journal_fsync_failure_reports_created_manifest(self):
+        _, plans = self.plan()
+        with patch("file_operations.os.fsync", side_effect=OSError("fsync failed")):
+            result = execute_folders(plans[:1], "move")[0]
+        self.assertEqual(result["status"], "error")
+        manifests = list(self.root.rglob(".lossless-lens-transfer-*.json"))
+        self.assertEqual(len(manifests), 1)
+        manifest = str(manifests[0])
+        self.assertIn(manifest, result["residual_targets"])
+        self.assertIn(f"；恢复清单：{manifest}", result["error"])
+        self.assertFalse(plans[0].destination.exists())
+        self.assertTrue(all(p.exists() for p in self.sources))
+
 
 class TransferApiTests(unittest.TestCase):
     def setUp(self):

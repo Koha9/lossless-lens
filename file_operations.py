@@ -110,17 +110,15 @@ def actual_paths(root):
     return [str(root), *(str(p) for p in sorted(root.rglob("*")))]
 
 
-def _write_transfer_journal(plan: FolderTransfer, operation: str) -> Path:
+def _write_transfer_journal(journal: Path, plan: FolderTransfer, operation: str) -> None:
     # A durable recovery record precedes all destination writes. It is
     # retained on failures and abrupt process termination.
-    journal = plan.destination.parent / f".lossless-lens-transfer-{uuid.uuid4().hex}.json"
     with journal.open("x", encoding="utf-8") as stream:
         json.dump({"source": str(plan.source), "destination": str(plan.destination),
                    "operation": operation, "phase": "incomplete; inspect source and destination",
                    "source_manifest": plan.snapshot}, stream, ensure_ascii=False)
         stream.flush()
         os.fsync(stream.fileno())
-    return journal
 
 
 def _copy_folder_entries(plan: FolderTransfer) -> None:
@@ -178,7 +176,8 @@ def execute_folders(plans, operation):
             if inventory(plan.source) != plan.snapshot:
                 raise ValueError("源目录已变化，请重新预览。")
             plan.destination.parent.mkdir(parents=True, exist_ok=True)
-            journal = _write_transfer_journal(plan, operation)
+            journal = plan.destination.parent / f".lossless-lens-transfer-{uuid.uuid4().hex}.json"
+            _write_transfer_journal(journal, plan, operation)
             plan.destination.mkdir()  # atomic reservation, never merge
             created = True
             _copy_folder_entries(plan)
