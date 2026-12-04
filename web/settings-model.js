@@ -12,7 +12,7 @@ const LensSettings = (() => {
   const SUSPICIOUS_THRESHOLD_MIN = 0;
   const SUSPICIOUS_THRESHOLD_MAX = 100;
 
-  // R-6 (v0.5.0): softened 3D frequency-section plane, difference, and reference defaults.
+  // R-6: softened 3D frequency-section plane, difference, and reference defaults.
   // Track curve colors stay automatic in TRACK_PALETTE and are never exposed in Settings.
   const PLANE_OPACITY_MIN = 0.02;
   const PLANE_OPACITY_MAX = 0.30;

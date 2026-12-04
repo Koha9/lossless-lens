@@ -144,7 +144,7 @@ function summarizeResults(results) {
   return {status, score: worst?.score ?? null,
     label: `已分析 ${completed.length}/${results.length}${suspicious ? ` · 可疑 ${suspicious}` : ""}${worst ? ` · 最高 ${worst.score}` : ""}${failures ? ` · 失败 ${failures}` : ""}${pending ? " · 分析中" : ""}`};
 }
-// R-3 (v0.5.0): shared visibility helpers for 2D/3D spectrum and spectrogram charts.
+// R-3: shared visibility helpers for 2D/3D spectrum and spectrogram charts.
 function asHiddenSet(hiddenIds) {
   if (hiddenIds instanceof Set) return hiddenIds;
   return hiddenIds ? new Set(hiddenIds) : new Set();

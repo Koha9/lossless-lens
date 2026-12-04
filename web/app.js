@@ -1241,7 +1241,7 @@ function reportHiddenFocus() {
     focusHint = null;
   }
 }
-// R-3 (v0.5.0): legend switch hides or shows one track across both 2D/3D spectrum and spectrogram.
+// R-3: legend switch hides or shows one track across both 2D/3D spectrum and spectrogram.
 function toggleTrackCurve(id) {
   if (state.hiddenIds.has(id)) {
     state.hiddenIds.delete(id);
@@ -1451,7 +1451,7 @@ function drawSectionOverlay() {
     const [cx, cy] = at(point.at);
     nodes.push(svgNode("circle", {class: `section-point is-${point.kind}`, cx, cy, r: point.kind === "base" ? 5.5 : 4}));
   }
-  // R-5 (v0.5.0): render corner frequency badge last so lines/stems never cross over the text.
+  // R-5: render corner frequency badge last so lines/stems never cross over the text.
   const freqLabel = LensSection.formatSectionFrequency(section.f);
   const badge = LensSection.sectionFrequencyBadgeLayout(planePts, freqLabel, stage.width, stage.height);
   if (badge) {
@@ -1775,7 +1775,7 @@ for (const button of document.querySelectorAll(".chart-hidden-empty .legend-show
   button.addEventListener("click", showAllDisplayedTracks);
 }
 $("close-export").addEventListener("click", () => $("export-dialog").close());
-// R-1 (v0.5.0): pointer drag, double-click reset, and keyboard resizing for the 3 workspace boundaries.
+// R-1: pointer drag, double-click reset, and keyboard resizing for the 3 workspace boundaries.
 function initSplitters() {
   const specs = [
     {id: "splitter-library", boundary: "library", axis: "x"},
