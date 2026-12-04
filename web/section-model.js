@@ -227,6 +227,72 @@ const LensSection = (() => {
     return removed;
   }
 
+  // 3D scene camera & orthographic zoom preservation helpers. Plotly's gl3d scene closes over the
+  // initial gd.layout reference in initializeGLPlot and also omits scene.aspectratio (orthographic
+  // zoom) from its uirevision preservation list, so Plotly.react + later Plotly.restyle can snap
+  // the scene back to stale camera/zoom values unless the live view is explicitly synced.
+  function cloneVector3(value) {
+    if (!value || typeof value !== "object") return null;
+    const {x, y, z} = value;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    return {x, y, z};
+  }
+  function cloneSceneCamera(camera) {
+    if (!camera || typeof camera !== "object") return null;
+    const eye = cloneVector3(camera.eye);
+    if (!eye) return null;
+    const out = {eye};
+    const center = cloneVector3(camera.center);
+    if (center) out.center = center;
+    const up = cloneVector3(camera.up);
+    if (up) out.up = up;
+    const projType = camera.projection?.type;
+    if (projType === "orthographic" || projType === "perspective") out.projection = {type: projType};
+    return out;
+  }
+  function cloneAspectRatio(aspectratio) {
+    const vec = cloneVector3(aspectratio);
+    if (!vec || !(vec.x > 0 && vec.y > 0 && vec.z > 0)) return null;
+    return vec;
+  }
+  function captureSceneView(scene, fallbackSceneLayout = null) {
+    let rawCamera = null;
+    try { rawCamera = scene?.getCamera?.() ?? null; } catch { rawCamera = null; }
+    let camera = cloneSceneCamera(rawCamera) || cloneSceneCamera(fallbackSceneLayout?.camera);
+    if (camera && scene?.camera?.mode === "turntable") {
+      camera = {...camera, up: {x: 0, y: 0, z: 1}};
+    }
+    let rawAspect = null;
+    try { rawAspect = scene?.glplot?.getAspectratio?.() ?? null; } catch { rawAspect = null; }
+    const aspectratio = cloneAspectRatio(rawAspect) || cloneAspectRatio(fallbackSceneLayout?.aspectratio);
+    if (!camera && !aspectratio) return null;
+    return {camera, aspectratio};
+  }
+  function resolveSceneView({revision, plotRevision = null, savedEntry = null, liveView = null, defaultCamera = null, defaultAspectRatio = null} = {}) {
+    const hasRevision = revision !== undefined && revision !== null && revision !== "";
+    const fromLive = hasRevision && plotRevision === revision ? liveView : null;
+    const fromSaved = hasRevision && savedEntry && savedEntry.revision === revision ? savedEntry.view : null;
+    const camera = cloneSceneCamera(fromLive?.camera) || cloneSceneCamera(fromSaved?.camera) || cloneSceneCamera(defaultCamera);
+    const aspectratio = cloneAspectRatio(fromLive?.aspectratio) || cloneAspectRatio(fromSaved?.aspectratio) || cloneAspectRatio(defaultAspectRatio);
+    return {camera, aspectratio};
+  }
+  function applySceneViewToLayout(sceneLayout, view) {
+    if (!sceneLayout || typeof sceneLayout !== "object" || !view || typeof view !== "object") return false;
+    let changed = false;
+    const camera = cloneSceneCamera(view.camera);
+    if (camera) {
+      sceneLayout.camera = camera;
+      changed = true;
+    }
+    const aspectratio = cloneAspectRatio(view.aspectratio);
+    if (aspectratio) {
+      sceneLayout.aspectratio = aspectratio;
+      sceneLayout.aspectmode = "manual";
+      changed = true;
+    }
+    return changed;
+  }
+
   // R-5 (v0.5.0): format the active 3D section frequency in kHz with two decimal places, matching
   // the Frequency (kHz) axis unit.
   function formatSectionFrequency(freqKhz) {
@@ -286,6 +352,6 @@ const LensSection = (() => {
     return {x, y, width, height, textX, textY, anchor: [anchor[0], anchor[1]], label};
   }
 
-  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes};
+  return {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, roundDelta, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes, cloneSceneCamera, cloneAspectRatio, captureSceneView, resolveSceneView, applySceneViewToLayout};
 })();
 if (typeof module !== "undefined") module.exports = LensSection;

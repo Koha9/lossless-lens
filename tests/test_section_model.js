@@ -1,7 +1,7 @@
 "use strict";
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes} = require("../web/section-model.js");
+const {SECTION_THRESHOLD_DB, frequencyOnLayer, pointerFrequency, valueAt, classifyDelta, selectBase, computeBaseSection, sectionOverlayGeometry, formatSectionFrequency, sectionFrequencyBadgeLayout, makeProjector, multiplyMatrices, screenToFrequency, nearestCurve, trimFutureKeyframes, trimFutureCameraKeyframes, cloneSceneCamera, cloneAspectRatio, captureSceneView, resolveSceneView, applySceneViewToLayout} = require("../web/section-model.js");
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≠ ${expected}`);
 const grid = (count, step) => Array.from({length: count}, (_, k) => k * step);
@@ -435,4 +435,138 @@ test("sectionFrequencyBadgeLayout clamps strictly inside the SVG viewport and re
   assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "", 900, 460), null);
   assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "16.05 kHz", 0, 460), null);
   assert.equal(sectionFrequencyBadgeLayout([[0, 0], [1, 1], [1, 0], [0, 1]], "16.05 kHz", 900, -10), null);
+});
+
+test("cloneSceneCamera and cloneAspectRatio deep-copy valid values and reject invalid inputs", () => {
+  const cam = {eye: {x: -1.2, y: -1.8, z: 0.9}, center: {x: 0.1, y: -0.2, z: 0.3}, up: {x: 0, y: 0, z: 1}, projection: {type: "orthographic"}};
+  const cloned = cloneSceneCamera(cam);
+  assert.deepEqual(cloned, cam);
+  cam.eye.x = 99;
+  cam.center.y = 99;
+  cam.projection.type = "perspective";
+  assert.equal(cloned.eye.x, -1.2);
+  assert.equal(cloned.center.y, -0.2);
+  assert.equal(cloned.projection.type, "orthographic");
+
+  // Optional center/up/projection omitted or unknown projection ignored.
+  assert.deepEqual(cloneSceneCamera({eye: {x: 1, y: 2, z: 3}, projection: {type: "custom"}}), {eye: {x: 1, y: 2, z: 3}});
+  for (const bad of [null, undefined, {}, {eye: null}, {eye: {x: NaN, y: 0, z: 1}}, {eye: {x: 1, y: Infinity, z: 0}}]) {
+    assert.equal(cloneSceneCamera(bad), null);
+  }
+
+  const aspect = {x: 2.8, y: 1.7, z: 1.3};
+  const clonedAspect = cloneAspectRatio(aspect);
+  assert.deepEqual(clonedAspect, aspect);
+  aspect.x = 100;
+  assert.equal(clonedAspect.x, 2.8);
+  for (const bad of [null, undefined, {}, {x: 0, y: 1, z: 1}, {x: -1, y: 1, z: 1}, {x: 1, y: NaN, z: 1}, {x: 1, y: 1, z: Infinity}]) {
+    assert.equal(cloneAspectRatio(bad), null);
+  }
+});
+
+test("captureSceneView reads live gl3d camera + orthographic aspectratio and falls back safely", () => {
+  const turntableScene = {
+    camera: {mode: "turntable"},
+    getCamera: () => ({eye: {x: -0.7, y: -1.6, z: -2.2}, center: {x: 0.2, y: 0.1, z: -0.1}, up: {x: -0.25, y: 0.31, z: 0.91}, projection: {type: "orthographic"}}),
+    glplot: {getAspectratio: () => ({x: 2.9, y: 1.77, z: 1.37})}
+  };
+  const captured = captureSceneView(turntableScene);
+  assert.deepEqual(captured, {
+    camera: {eye: {x: -0.7, y: -1.6, z: -2.2}, center: {x: 0.2, y: 0.1, z: -0.1}, up: {x: 0, y: 0, z: 1}, projection: {type: "orthographic"}},
+    aspectratio: {x: 2.9, y: 1.77, z: 1.37}
+  });
+
+  // Orbit mode keeps the exact rolled up vector verbatim.
+  const orbitScene = {
+    camera: {mode: "orbit"},
+    getCamera: () => ({eye: {x: 1, y: 2, z: 3}, center: {x: 0, y: 0, z: 0}, up: {x: 0.6, y: 0.8, z: 0}, projection: {type: "orthographic"}}),
+    glplot: {getAspectratio: () => ({x: 2.1, y: 1.2, z: 0.9})}
+  };
+  assert.deepEqual(captureSceneView(orbitScene).camera.up, {x: 0.6, y: 0.8, z: 0});
+
+  // Throwing/missing live internals fall back to layout scene values.
+  const brokenScene = {
+    getCamera: () => { throw new Error("context lost"); },
+    glplot: {getAspectratio: () => { throw new Error("context lost"); }}
+  };
+  const fallback = {
+    camera: {eye: {x: 1.1, y: -2.2, z: 1.3}, projection: {type: "orthographic"}},
+    aspectratio: {x: 2.4, y: 1.4, z: 1.1}
+  };
+  assert.deepEqual(captureSceneView(brokenScene, fallback), fallback);
+  assert.equal(captureSceneView(null, null), null);
+});
+
+test("resolveSceneView preserves live/saved 3D view within the same revision and resets on revision change", () => {
+  const defaultCamera = {eye: {x: 1.65, y: -2.0, z: 1.15}, projection: {type: "orthographic"}};
+  const defaultAspectRatio = {x: 1.8, y: 1.1, z: 0.85};
+  const liveView = {
+    camera: {eye: {x: 2.1, y: -1.3, z: 0.2}, center: {x: -0.1, y: 0.4, z: 0.05}, up: {x: 0, y: 0, z: 1}, projection: {type: "orthographic"}},
+    aspectratio: {x: 3.2, y: 1.95, z: 1.5}
+  };
+  const savedView = {
+    camera: {eye: {x: -1.0, y: -1.9, z: -1.8}, center: {x: 0, y: 0, z: 0}, up: {x: 0, y: 0, z: 1}, projection: {type: "orthographic"}},
+    aspectratio: {x: 2.6, y: 1.6, z: 1.25}
+  };
+
+  // Same revision with active plot: liveView wins over savedEntry and defaults.
+  const fromLive = resolveSceneView({
+    revision: "3d-1", plotRevision: "3d-1",
+    savedEntry: {revision: "3d-1", view: savedView},
+    liveView, defaultCamera, defaultAspectRatio
+  });
+  assert.deepEqual(fromLive, liveView);
+  assert.notEqual(fromLive.camera, liveView.camera);
+  assert.notEqual(fromLive.aspectratio, liveView.aspectratio);
+
+  // Same revision after hide-all purged the plot (plotRevision is null): savedEntry restores camera + zoom.
+  const fromSaved = resolveSceneView({
+    revision: "3d-1", plotRevision: null,
+    savedEntry: {revision: "3d-1", view: savedView},
+    liveView: null, defaultCamera, defaultAspectRatio
+  });
+  assert.deepEqual(fromSaved, savedView);
+
+  // Partial live view fills missing aspectratio from savedEntry.
+  const merged = resolveSceneView({
+    revision: "3d-1", plotRevision: "3d-1",
+    savedEntry: {revision: "3d-1", view: savedView},
+    liveView: {camera: liveView.camera, aspectratio: null},
+    defaultCamera, defaultAspectRatio
+  });
+  assert.deepEqual(merged, {camera: liveView.camera, aspectratio: savedView.aspectratio});
+
+  // New cameraRevision (reset-camera / layer-gap / compare / mode switch): drops both live and saved views.
+  const reset = resolveSceneView({
+    revision: "3d-2", plotRevision: "3d-1",
+    savedEntry: {revision: "3d-1", view: savedView},
+    liveView, defaultCamera, defaultAspectRatio
+  });
+  assert.deepEqual(reset, {camera: defaultCamera, aspectratio: defaultAspectRatio});
+});
+
+test("applySceneViewToLayout writes cloned camera and manual aspectratio into gd.layout.scene", () => {
+  const sceneLayout = {
+    camera: {eye: {x: 1.65, y: -2, z: 1.15}, projection: {type: "orthographic"}},
+    aspectmode: "auto",
+    aspectratio: {x: 1.8, y: 1.1, z: 0.85}
+  };
+  const view = {
+    camera: {eye: {x: 0.5, y: -2.5, z: 0.8}, center: {x: 0.1, y: 0.2, z: 0.3}, up: {x: 0, y: 0, z: 1}, projection: {type: "orthographic"}},
+    aspectratio: {x: 3.0, y: 1.8, z: 1.4}
+  };
+  assert.equal(applySceneViewToLayout(sceneLayout, view), true);
+  assert.deepEqual(sceneLayout.camera, view.camera);
+  assert.deepEqual(sceneLayout.aspectratio, view.aspectratio);
+  assert.equal(sceneLayout.aspectmode, "manual");
+  // Cloned so mutating source view does not mutate layout.
+  view.camera.eye.x = -99;
+  view.aspectratio.x = 99;
+  assert.equal(sceneLayout.camera.eye.x, 0.5);
+  assert.equal(sceneLayout.aspectratio.x, 3.0);
+
+  // Invalid inputs leave target untouched and return false.
+  assert.equal(applySceneViewToLayout(null, view), false);
+  assert.equal(applySceneViewToLayout(sceneLayout, null), false);
+  assert.equal(applySceneViewToLayout(sceneLayout, {camera: null, aspectratio: null}), false);
 });

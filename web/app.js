@@ -767,6 +767,8 @@ async function scan() {
     clearTimeout(progressHideTimer);
     $("analysis-progress").hidden = true;
     state.displayed = [];
+    savedSceneViews.clear();
+    state.cameraRevision++;
     $("folder").value = result.folder;
     updateFolderTitle();
     $("search").value = "";
@@ -866,6 +868,7 @@ async function compare() {
     state.displayed = results.filter(Boolean);
     state.hiddenIds.clear();
     state.highlightId = null;
+    savedSceneViews.clear();
     state.cameraRevision++;
     // Only retain the active selection in the browser; the server has an LRU.
     for (const id of state.data.keys()) if (!state.selected.has(id)) state.data.delete(id);
@@ -883,6 +886,7 @@ async function compare() {
 function setMode(mode) {
   if (state.busy || state.mode === mode) return;
   state.mode = mode;
+  savedSceneViews.clear();
   state.cameraRevision++;
   for (const value of ["2d", "3d"]) {
     $(`mode-${value}`).classList.toggle("active", mode === value);
@@ -892,8 +896,42 @@ function setMode(mode) {
   updateSelection();
   scheduleRender().catch(renderError);
 }
+const savedSceneViews = new Map();
+function currentSceneRevision(mode = state.mode) {
+  return `${mode}-${state.cameraRevision}`;
+}
+function readLiveSceneView(id) {
+  try {
+    const plot = $(id);
+    if (!plot) return null;
+    const scene = plot._fullLayout?.scene?._scene;
+    const fallback = plot._fullLayout?.scene || plot.layout?.scene || null;
+    return LensSection.captureSceneView(scene, fallback);
+  } catch {
+    return null;
+  }
+}
+function syncSceneView(id) {
+  if (state.mode !== "3d") return null;
+  const plot = $(id);
+  const revision = currentSceneRevision("3d");
+  if (!plot?.layout?.scene || plot.layout.uirevision !== revision) return null;
+  const view = readLiveSceneView(id);
+  if (!view) return null;
+  LensSection.applySceneViewToLayout(plot.layout.scene, view);
+  savedSceneViews.set(id, {revision, view});
+  return view;
+}
+function resolvePlotSceneView(id, revision, defaultCamera, defaultAspectRatio) {
+  const plot = $(id);
+  const plotRevision = plot?.layout?.uirevision ?? null;
+  const liveView = plotRevision === revision ? readLiveSceneView(id) : null;
+  const savedEntry = savedSceneViews.get(id) ?? null;
+  if (savedEntry && savedEntry.revision !== revision) savedSceneViews.delete(id);
+  return LensSection.resolveSceneView({revision, plotRevision, savedEntry, liveView, defaultCamera, defaultAspectRatio});
+}
 function commonLayout() {
-  return {paper_bgcolor: "#151c21", plot_bgcolor: "#151c21", font: {family: '"Segoe UI", "Microsoft YaHei", sans-serif', color: "#a8b6b0", size: 10}, margin: {l: 65, r: 30, t: 30, b: 55}, showlegend: false, hoverlabel: {bgcolor: "#202b30", font: {color: "#e5ebe7"}}, uirevision: `${state.mode}-${state.cameraRevision}`, autosize: true};
+  return {paper_bgcolor: "#151c21", plot_bgcolor: "#151c21", font: {family: '"Segoe UI", "Microsoft YaHei", sans-serif', color: "#a8b6b0", size: 10}, margin: {l: 65, r: 30, t: 30, b: 55}, showlegend: false, hoverlabel: {bgcolor: "#202b30", font: {color: "#e5ebe7"}}, uirevision: currentSceneRevision(), autosize: true};
 }
 function axis(title, range) {
   return {title: {text: t(title), font: {size: 11}, standoff: 12}, range, gridcolor: "#2a343a", zerolinecolor: "#39463f", linecolor: "#39463f", tickfont: {size: 10}, automargin: true};
@@ -999,10 +1037,12 @@ async function drawSpectrum(context) {
   });
   const layout = commonLayout();
   if (is3d) {
-    layout.scene = {xaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), yaxis: {...sceneAxis("曲目", [.5, context.data.length + .5]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((d) => escapePlotText(shortName(d.name, 16)))}, zaxis: sceneAxis("Relative magnitude (dB)", [r.floor, 0]), camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: context.gap, z: .85}, bgcolor: "#151c21"};
+    const view = resolvePlotSceneView("spectrum-plot", layout.uirevision, camera(), {x: 1.8, y: context.gap, z: .85});
+    layout.scene = {xaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), yaxis: {...sceneAxis("曲目", [.5, context.data.length + .5]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((d) => escapePlotText(shortName(d.name, 16)))}, zaxis: sceneAxis("Relative magnitude (dB)", [r.floor, 0]), camera: view.camera, aspectmode: "manual", aspectratio: view.aspectratio, bgcolor: "#151c21"};
     layout.margin = {l: 10, r: 10, t: 5, b: 10};
     prepareSection(context);
   } else {
+    savedSceneViews.delete("spectrum-plot");
     layout.xaxis = axis("Frequency (kHz)", [0, r.frequency]);
     layout.yaxis = axis("Relative magnitude (dB)", [r.floor, 3]);
     layout.hovermode = "closest";
@@ -1012,7 +1052,10 @@ async function drawSpectrum(context) {
   $("spectrum-plot").style.height = `${LensLayout.getSpectrumHeight(state.layout, context.mode)}px`;
   await Plotly.react("spectrum-plot", traces, layout, plotConfig);
   updateSplitterAria();
-  if (is3d) trimFutureCamera("spectrum-plot");
+  if (is3d) {
+    trimFutureCamera("spectrum-plot");
+    syncSceneView("spectrum-plot");
+  }
   bindChartClicks("spectrum-plot");
   bindSpectrumSection();
   if (state.highlightId) applySpectrumHighlight();
@@ -1053,7 +1096,8 @@ async function drawSpectrogram(context) {
   const colorbar = {title: {text: "dB", side: "top"}, thickness: 9, len: .92, outlinewidth: 0, tickfont: {size: 9}, x: 1.015};
   if (is3d) {
     const colorbarIndex = firstVisibleTrackIndex(context.data, state.hiddenIds);
-    layout.scene = {xaxis: sceneAxis(timeTitle, [0, r.time]), yaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), zaxis: {...sceneAxis("曲目层", [.7, count + .35]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((_, i) => t(`曲目 ${i + 1}`))}, camera: camera(), aspectmode: "manual", aspectratio: {x: 1.8, y: 1.1, z: context.gap}, bgcolor: "#151c21"};
+    const view = resolvePlotSceneView("spectrogram-plot", layout.uirevision, camera(), {x: 1.8, y: 1.1, z: context.gap});
+    layout.scene = {xaxis: sceneAxis(timeTitle, [0, r.time]), yaxis: sceneAxis("Frequency (kHz)", [0, r.frequency]), zaxis: {...sceneAxis("曲目层", [.7, count + .35]), tickvals: context.data.map((_, i) => i + 1), ticktext: context.data.map((_, i) => t(`曲目 ${i + 1}`))}, camera: view.camera, aspectmode: "manual", aspectratio: view.aspectratio, bgcolor: "#151c21"};
     layout.margin = {l: 10, r: 55, t: 10, b: 15};
     context.data.forEach((d, i) => {
       const s = reduceHeatmap(d);
@@ -1068,6 +1112,7 @@ async function drawSpectrogram(context) {
         hoverinfo: "none", contours: {x: {highlight: false}, y: {highlight: false}, z: {highlight: false}}});
     });
   } else {
+    savedSceneViews.delete("spectrogram-plot");
     layout.annotations = [];
     layout.margin = {l: 60, r: 66, t: 45, b: 55};
     layout.coloraxis = {colorscale, cmin: r.floor, cmax: 0, colorbar};
@@ -1091,7 +1136,10 @@ async function drawSpectrogram(context) {
   $("spectrogram-plot").style.height = `${LensLayout.getSpectrogramHeight(state.layout, context.mode, defaultHeight)}px`;
   await Plotly.react("spectrogram-plot", traces, layout, plotConfig);
   updateSplitterAria();
-  if (is3d) trimFutureCamera("spectrogram-plot");
+  if (is3d) {
+    trimFutureCamera("spectrogram-plot");
+    syncSceneView("spectrogram-plot");
+  }
   bindChartClicks("spectrogram-plot");
 }
 // R-3: chart clicks focus a track. Plotly.purge drops gd.on listeners, so the flag is reset there.
@@ -1108,6 +1156,11 @@ function bindChartClicks(id) {
     const trackId = point.data?.meta ?? state.displayed[point.curveNumber]?.id;
     // 3D clicks carry no DOM event, so fall back to the modifiers of the last pointer press.
     chartTrackClick(trackId, event.event || chartModifiers);
+  });
+  // Sync live 3D camera & orthographic zoom back into gd.layout so subsequent restyles/reacts
+  // never snap back to a stale layout object left over from Plotly gl3d's initial closure.
+  plot.on("plotly_relayout", () => {
+    if (state.mode === "3d") syncSceneView(id);
   });
 }
 for (const id of ["spectrum-plot", "spectrogram-plot"]) {
@@ -1204,6 +1257,7 @@ function applySpectrumHighlight() {
   const activeId = effectiveHighlightId(state.highlightId, ids, state.hiddenIds);
   const {widths, opacities} = highlightStyles(ids, activeId, spectrumLineWidth(state.mode === "3d"));
   const is3d = state.mode === "3d";
+  if (is3d) syncSceneView("spectrum-plot");
   Plotly.restyle(plot, {"line.width": widths, opacity: opacities}, indices).catch(() => {}).finally(() => {
     if (is3d) trimFutureCamera("spectrum-plot");
   });
@@ -1276,6 +1330,7 @@ function holdSectionUpdates() {
 function releaseSectionUpdates() {
   if (!sectionState.pressed) return;
   sectionState.pressed = false;
+  if (state.mode === "3d") syncSceneView("spectrum-plot");
   // The pointer left the plot during the press: clear the section as mouseleave would have.
   if (!sectionState.pointer) scheduleSectionFrame();
 }
@@ -1549,6 +1604,12 @@ async function scheduleRender() {
         await drawSpectrum(context);
         await drawSpectrogram(context);
       } else {
+        if (hasData && allHidden && state.mode === "3d") {
+          syncSceneView("spectrum-plot");
+          syncSceneView("spectrogram-plot");
+        } else if (!hasData) {
+          savedSceneViews.clear();
+        }
         purgeCharts();
       }
     }
@@ -1565,6 +1626,7 @@ async function exportChart(id, filename) {
     if (renderPromise) await renderPromise;
     if (!state.displayed.length || allTracksHidden(state.displayed, state.hiddenIds)) return;
     const plot = $(id);
+    if (state.mode === "3d") syncSceneView(id);
     // Export an independent figure with identifying legends. The live camera
     // and zoom are retained, and the user's active plot is not changed.
     const layout = {...plot.layout, showlegend: true,
